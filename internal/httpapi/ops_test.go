@@ -22,9 +22,19 @@ type lampOut struct {
 }
 
 // lamp is a fake driver.
-type lamp struct{ err error }
+type lamp struct {
+	err  error
+	safe func(context.Context) error
+}
 
 func (lamp) Name() string { return "lamp" }
+
+func (l lamp) Safe(ctx context.Context) error {
+	if l.safe == nil {
+		return nil
+	}
+	return l.safe(ctx)
+}
 
 func (lamp) Health(context.Context) core.Health {
 	return core.Health{Reason: "the bulb is missing"}
@@ -37,7 +47,7 @@ func (l lamp) Operations() []core.Operation {
 				panic("boom")
 			}
 			return lampOut{in.Level}, l.err
-		}),
+		}, core.Hold),
 	}
 }
 
@@ -73,7 +83,7 @@ func TestAnOperationDefinedOnceIsListedAndCallable(t *testing.T) {
 	if !found {
 		t.Fatalf("lamp.set is not in %s", list.body)
 	}
-	r := jig.op("lamp.set", `{"level":4}`)
+	r := jig.take().op("lamp.set", `{"level":4}`)
 	if r.status != http.StatusOK || !r.OK || r.observed(t)["level"] != 4.0 || r.At == "" {
 		t.Fatalf("got %d %s", r.status, r.body)
 	}
@@ -104,7 +114,7 @@ func TestEveryFailureIsAJigErrorWithCodeReasonAndRetryable(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			jig := startJig(t, core.Options{}, lamp{err: c.err})
+			jig := startJig(t, core.Options{}, lamp{err: c.err}).take()
 			if c.path == "" {
 				c.path = "/v1/ops/lamp.set"
 			}
@@ -129,7 +139,7 @@ func TestHealthReportsEachPartAndWhyItIsNotUsable(t *testing.T) {
 
 func TestASecretFieldNeverReachesTheLog(t *testing.T) {
 	const secret = "hunter2-hunter2"
-	jig := startJig(t, core.Options{}, lamp{err: errors.New("lampd: bad key " + secret)})
+	jig := startJig(t, core.Options{}, lamp{err: errors.New("lampd: bad key " + secret)}).take()
 	jig.op("lamp.set", `{"level":1,"password":"`+secret+`"}`)
 	jig.op("lamp.set", `{"level":"x","password":"`+secret+`"}`) // refused input
 	jig.op("lamp.set", `{"level":1,"pasword":"`+secret+`"}`)    // misspelled field

@@ -19,6 +19,7 @@ import (
 
 	"github.com/jescarri/electro-bench/internal/auth"
 	"github.com/jescarri/electro-bench/internal/core"
+	"github.com/jescarri/electro-bench/internal/drivers"
 	"github.com/jescarri/electro-bench/internal/httpapi"
 )
 
@@ -36,6 +37,30 @@ const usage = `jigd: the jig's service
 
 type config struct {
 	listen, data string
+	idle         time.Duration
+	diskLimit    size
+}
+
+// size is a number of bytes, written like 64MB.
+type size int64
+
+func (s *size) String() string { return fmt.Sprintf("%dMB", int64(*s)/1e6) }
+func (*size) Type() string     { return "size" }
+func (s *size) Set(text string) error {
+	var n int64
+	var unit string
+	if _, err := fmt.Sscanf(text, "%d%s", &n, &unit); err != nil || n <= 0 {
+		return errors.New("write it like 64MB or 5GB")
+	}
+	switch unit {
+	case "MB":
+		*s = size(n * 1e6)
+	case "GB":
+		*s = size(n * 1e9)
+	default:
+		return errors.New("write it like 64MB or 5GB")
+	}
+	return nil
 }
 
 func main() {
@@ -51,11 +76,13 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	var cfg config
+	cfg := config{diskLimit: 5e9}
 	fs := pflag.NewFlagSet("jigd", pflag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage+"Flags:\n"+fs.FlagUsages()) }
 	fs.StringVar(&cfg.listen, "listen", "eth0:8080", "address to listen on: <interface or IP address>:<port>")
 	fs.StringVar(&cfg.data, "data", "/var/lib/jig", "folder for tokens, bundles, runs and jobs")
+	fs.DurationVar(&cfg.idle, "idle", 10*time.Minute, "a hold without operations expires after this time")
+	fs.Var(&cfg.diskLimit, "disk-limit", "old runs and bundles are deleted above this size")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -89,10 +116,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 func serve(ctx context.Context, cfg config, tokens auth.Store) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	c, err := core.New(core.Options{Log: log, Version: version})
+	c, err := core.New(core.Options{
+		Log: log, Version: version, DataDir: cfg.data, IdleTimeout: cfg.idle, DiskLimit: int64(cfg.diskLimit),
+	}, drivers.All()...)
 	if err != nil {
 		return err
 	}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	defer c.Close()
 	l, err := listen(ctx, cfg.listen, log)
 	if err != nil {
 		return err
@@ -106,6 +139,7 @@ func serve(ctx context.Context, cfg config, tokens auth.Store) error {
 		return err
 	case <-ctx.Done():
 	}
+	c.Close() // ends the run and all streams, so that the server can finish
 	stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(stop); err != nil && !errors.Is(err, http.ErrServerClosed) {

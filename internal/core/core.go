@@ -4,11 +4,16 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Driver provides the operations of one kind of instrument.
@@ -16,7 +21,18 @@ type Driver interface {
 	Name() string
 	Operations() []Operation
 	Health(ctx context.Context) Health
+	// Safe brings the driver to its safe state. It is called when a run starts, ends or expires, and when
+	// the service starts or stops.
+	Safe(ctx context.Context) error
 }
+
+// Starter is a driver with work of its own, such as recording. Start gives it the core to report to.
+type Starter interface {
+	Start(ctx context.Context, c *Core) error
+}
+
+// Stopper is a driver that lets go of something when the service stops.
+type Stopper interface{ Stop() error }
 
 // Health says whether a part of the jig is usable, and why not.
 type Health struct {
@@ -27,9 +43,16 @@ type Health struct {
 
 // Options configure a Core.
 type Options struct {
-	Clock   Clock
-	Log     *slog.Logger
-	Version string
+	Clock       Clock
+	Log         *slog.Logger
+	Version     string
+	DataDir     string
+	IdleTimeout time.Duration // a hold without operations expires after this; default 10 minutes
+	SafeTimeout time.Duration // for each driver to reach its safe state; default 10 seconds
+	DiskLimit   int64         // for runs and bundles together; default 5 GB
+
+	// OpenFile replaces os.OpenFile for what the core saves.
+	OpenFile func(name string, flag int, perm fs.FileMode) (*os.File, error)
 }
 
 // Core holds the operations of all drivers and runs them.
@@ -39,6 +62,18 @@ type Core struct {
 	log     *slog.Logger
 	drivers []Driver
 	ops     map[string]*Operation
+	store   *store
+	lock    *os.File
+
+	ctx    context.Context // ends when the service stops
+	cancel context.CancelCauseFunc
+
+	life sync.Mutex // held while a run starts or ends; taken before mu
+
+	mu       sync.Mutex
+	drained  *sync.Cond // an operation or job of the holder ended
+	run      *run
+	stopping bool
 }
 
 // New registers the drivers' operations next to the core's own.
@@ -49,7 +84,22 @@ func New(opts Options, drivers ...Driver) (*Core, error) {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	c := &Core{opts: opts, clock: opts.Clock, log: opts.Log, drivers: drivers, ops: map[string]*Operation{}}
+	if opts.IdleTimeout == 0 {
+		opts.IdleTimeout = 10 * time.Minute
+	}
+	if opts.SafeTimeout == 0 {
+		opts.SafeTimeout = 10 * time.Second
+	}
+	if opts.DiskLimit == 0 {
+		opts.DiskLimit = 5e9
+	}
+	if opts.OpenFile == nil {
+		opts.OpenFile = os.OpenFile
+	}
+	c := &Core{opts: opts, clock: opts.Clock, log: opts.Log, drivers: drivers, ops: map[string]*Operation{},
+		store: &store{dir: opts.DataDir, limit: opts.DiskLimit, open: opts.OpenFile}}
+	c.drained = sync.NewCond(&c.mu)
+	c.ctx, c.cancel = context.WithCancelCause(context.Background())
 	if err := c.register(c.operations()); err != nil {
 		return nil, err
 	}
@@ -59,6 +109,71 @@ func New(opts Options, drivers ...Driver) (*Core, error) {
 		}
 	}
 	return c, nil
+}
+
+// Start opens the data folder, starts the drivers and brings the jig to its safe state.
+func (c *Core) Start() error {
+	if err := c.store.init(); err != nil {
+		return err
+	}
+	var err error
+	if c.lock, err = c.store.lock(); err != nil {
+		return err
+	}
+	if err := c.store.closeCrashed(Time{c.clock.Now()}); err != nil {
+		return err
+	}
+	for _, d := range c.drivers {
+		if s, ok := d.(Starter); ok {
+			if err := guard(func() error { return s.Start(c.ctx, c) }); err != nil {
+				c.log.Error("a driver did not start", "driver", d.Name(), "error", err)
+			}
+		}
+	}
+	c.safeState("service_start")
+	c.collect()
+	go c.watchExpiry()
+	return nil
+}
+
+// Close ends the current run, brings the jig to its safe state and stops the drivers.
+func (c *Core) Close() {
+	c.mu.Lock()
+	if c.stopping {
+		c.mu.Unlock()
+		return
+	}
+	c.stopping = true
+	c.mu.Unlock()
+	c.cancel(errStopping)
+	c.life.Lock()
+	defer c.life.Unlock()
+	c.mu.Lock()
+	r := c.run
+	c.mu.Unlock()
+	if r != nil {
+		c.end(r, "service_stopped", 0)
+	} else {
+		c.safeState("service_stop")
+	}
+	for _, d := range slices.Backward(c.drivers) {
+		if s, ok := d.(Stopper); ok {
+			if err := guard(s.Stop); err != nil {
+				c.log.Error("a driver did not stop cleanly", "driver", d.Name(), "error", err)
+			}
+		}
+	}
+	_ = c.lock.Close()
+}
+
+// guard turns a panic in a driver into an error.
+func guard(f func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v", p)
+		}
+	}()
+	return f()
 }
 
 func (c *Core) register(ops []Operation) error {
@@ -108,19 +223,74 @@ func (c *Core) Do(ctx context.Context, req Request, emit func(Result) error) Res
 		c.log.Info("operation refused", "operation", op.Name, "client", req.Client, "code", "invalid_input")
 		return Failed(err)
 	}
-	c.log.Info("operation", "operation", op.Name, "client", req.Client, "input", shown)
-	observed, err := c.invoke(ctx, op, req, emit)
+	r, holder, err := c.enter(op, req.RunID)
 	if err != nil {
 		e := asError(err)
-		c.log.Warn("operation failed", "operation", op.Name, "code", e.Code, "reason", scrub(e.Reason, secrets))
+		c.log.Info("operation refused", "operation", op.Name, "client", req.Client, "code", e.Code)
+		c.Event("core", "refused", map[string]any{"operation": op.Name, "client": req.Client, "code": e.Code})
 		return Failed(e)
 	}
+	run := ""
+	if holder {
+		run = r.info.ID
+		defer c.leave(r)
+	}
+	c.log.Info("operation", "operation", op.Name, "client", req.Client, "input", shown)
+	finish, err := c.note(r, holder, op, req.Client, shown, secrets)
+	if err != nil {
+		// What cannot be recorded is not done.
+		e := asError(err)
+		c.log.Error("cannot write the timeline", "operation", op.Name, "error", err)
+		return Failed(e)
+	}
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	defer context.AfterFunc(c.ctx, func() { cancel(context.Cause(c.ctx)) })()
+	if holder {
+		defer context.AfterFunc(r.ctx, func() { cancel(context.Cause(r.ctx)) })()
+	}
+	observed, err := c.invoke(ctx, op, req, run, emit)
+	if err != nil {
+		var known, cause *Error
+		if !errors.As(err, &known) && errors.As(context.Cause(ctx), &cause) {
+			err = cause // the operation was stopped, it did not fail by itself
+		}
+		e := asError(err)
+		c.log.Warn("operation failed", "operation", op.Name, "code", e.Code, "reason", scrub(e.Reason, secrets))
+		finish(map[string]any{"ok": false, "error": e})
+		res := Failed(e)
+		res.Run = run
+		return res
+	}
+	finish(map[string]any{"ok": true, "observed": brief(observed)})
+	if t, ok := observed.(takeOut); ok {
+		run = t.Run
+	}
 	at := Time{c.clock.Now()}
-	return Result{OK: true, Observed: observed, At: &at}
+	return Result{OK: true, Observed: observed, At: &at, Run: run}
+}
+
+// note puts the start of an operation on the timeline. The returned function adds its result.
+func (c *Core) note(r *run, holder bool, op *Operation, client string, input map[string]any, secrets []string) (func(map[string]any), error) {
+	if r == nil {
+		return func(map[string]any) {}, nil
+	}
+	r.tl.hide(secrets)
+	seq, err := r.tl.append("core", "operation", map[string]any{"operation": op.Name, "client": client, "input": input})
+	if err != nil && holder && !errors.Is(err, errTimelineClosed) {
+		return nil, err
+	}
+	return func(result map[string]any) {
+		result["operation"], result["operation_seq"] = op.Name, seq
+		if _, err := r.tl.append("core", "result", result); err != nil && !errors.Is(err, errTimelineClosed) {
+			c.log.Error("a result is missing on the timeline", "operation", op.Name, "error", err)
+		}
+	}, nil
 }
 
 // invoke runs the operation's code. A panic there is a bug in the jig, not the end of the service.
-func (c *Core) invoke(ctx context.Context, op *Operation, req Request, emit func(Result) error) (observed any, err error) {
+func (c *Core) invoke(ctx context.Context, op *Operation, req Request, run string, emit func(Result) error) (observed any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			c.log.Error("operation panicked", "operation", op.Name, "stack", string(debug.Stack()))
@@ -129,19 +299,9 @@ func (c *Core) invoke(ctx context.Context, op *Operation, req Request, emit func
 	}()
 	call := &Call{Client: req.Client, RunID: req.RunID}
 	if op.Stream {
-		return nil, op.stream(ctx, call, req.Input, &Stream{clock: c.clock, write: emit})
+		return nil, op.stream(ctx, call, req.Input, &Stream{clock: c.clock, run: run, write: emit})
 	}
 	return op.run(ctx, call, req.Input)
-}
-
-// scrub removes secret values from a text, such as an error message of an outside program.
-func scrub(text string, secrets []string) string {
-	for _, s := range secrets {
-		if s != "" {
-			text = strings.ReplaceAll(text, s, redacted)
-		}
-	}
-	return text
 }
 
 type noInput struct{}
@@ -160,11 +320,17 @@ func (c *Core) operations() []Operation {
 	return []Operation{
 		Op("health", "Report whether each part of the jig is usable, and why not.",
 			func(ctx context.Context, _ *Call, _ noInput) (healthReport, error) {
-				r := healthReport{Version: c.opts.Version, Parts: []part{}}
+				r := healthReport{Version: c.opts.Version, Parts: []part{{"storage", c.store.health()}}}
 				for _, d := range c.drivers {
 					r.Parts = append(r.Parts, part{d.Name(), d.Health(ctx)})
 				}
 				return r, nil
 			}),
+		Op("hold.take", "Take the jig for yourself and start a run. Brings the jig to its safe state first.", c.take),
+		Op("hold.release", "End your run, bring the jig to its safe state and save the run's record.", c.release, Hold),
+		Op("hold.status", "Report who holds the jig and until when.", c.holdStatus),
+		Op("run.list", "List the saved runs, oldest first.", c.listRuns),
+		Op("run.timeline", "Read events of a run's timeline.", c.readTimeline),
+		StreamOp("run.follow", "Follow a run's timeline live, until the run ends.", c.followTimeline),
 	}
 }

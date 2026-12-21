@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -204,13 +203,3 @@ func (s *Stream) send(v any) error {
 	at := Time{s.clock.Now()}
 	return s.write(Result{OK: true, Observed: v, At: &at, Run: s.run})
 }
-
-// Clock tells the time. Now never goes backwards, also when the system clock is set back.
-type Clock interface{ Now() time.Time }
-
-type steadyClock struct{ base time.Time }
-
-// NewClock starts a clock at the system time and advances it with the monotonic clock only.
-func NewClock() Clock { return &steadyClock{base: time.Now()} }
-
-func (c *steadyClock) Now() time.Time { return c.base.Add(time.Since(c.base)).Round(0) }

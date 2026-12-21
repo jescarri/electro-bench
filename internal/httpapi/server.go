@@ -54,6 +54,7 @@ func New(cfg Config) http.Handler {
 	s := &server{Config: cfg, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /v1/ops", s.listOperations)
 	s.mux.HandleFunc("POST /v1/ops/{name}", s.operate)
+	s.mux.HandleFunc("GET /v1/runs/{id}/record", s.runRecord)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, core.Failed(core.NotFound("unknown_path", "The jig has no such path or method. GET /v1/ops lists what it offers.")))
 	})
@@ -120,6 +121,22 @@ func (s *server) operate(w http.ResponseWriter, r *http.Request) {
 		_ = out.write(res)
 	case !out.started:
 		_ = out.start()
+	}
+}
+
+// runRecord sends the record of an ended run. It is not an operation, because its answer is an archive.
+func (s *server) runRecord(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	write, err := s.Core.RunRecord(id)
+	if err != nil {
+		reply(w, core.Failed(err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+id+`.tar.gz"`)
+	if err := write(w); err != nil {
+		s.Log.Warn("a run record was not sent completely", "run", id, "error", err)
+		panic(http.ErrAbortHandler) // break the connection, so that the client notices
 	}
 }
 

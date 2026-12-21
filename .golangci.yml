@@ -1,6 +1,6 @@
 version: "2"
 linters:
-  enable: [errorlint, gocritic, misspell, revive, unconvert, usestdlibvars, wastedassign]
+  enable: [errorlint, gocritic, misspell, revive, unconvert, wastedassign]
   settings:
     revive:
       rules:

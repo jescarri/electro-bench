@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -43,8 +44,9 @@ type command struct {
 // own lists the commands that are not operations of the jig.
 func (c *CLI) own() map[string]command {
 	return map[string]command{
-		"login": {"jig login <url>", "Save the jig's address, and the token read from standard input.", c.login},
-		"ops":   {"jig ops", "Print every operation with its input and output schemas.", c.ops},
+		"login":      {"jig login <url>", "Save the jig's address, and the token read from standard input.", c.login},
+		"run record": {"jig run record <run> [-o file]", "Download the record of an ended run as a .tar.gz.", c.record},
+		"ops":        {"jig ops", "Print every operation with its input and output schemas.", c.ops},
 	}
 }
 
@@ -142,7 +144,8 @@ func (c *CLI) help(ctx context.Context, group string) error {
 	if group == "" {
 		_, _ = fmt.Fprint(c.Stdout, "jig: use an ESP32 board on the bench, over the network. Output is JSON.\n\n"+
 			"Exit codes: 0 success, 1 jig error, 2 usage, 3 jig unreachable, 4 refused.\n"+
-			"Address and token: jig login, or JIG_URL and JIG_TOKEN.\n\nCommands:\n")
+			"Address and token: jig login, or JIG_URL and JIG_TOKEN.\n"+
+			"hold take saves the run ID for later commands. Two agents on one machine each need their own JIG_STATE file.\n\nCommands:\n")
 		own := c.own()
 		for _, name := range slices.Sorted(func(yield func(string) bool) {
 			for n := range own {
@@ -276,7 +279,109 @@ func (c *CLI) operate(ctx context.Context, op *operation, args []string) error {
 }
 
 func (c *CLI) call(ctx context.Context, op *operation, input map[string]any) error {
-	return c.client.call(ctx, op.Name, input, func(line []byte) { _, _ = c.Stdout.Write(line) })
+	var last []byte
+	err := c.client.call(ctx, op.Name, input, func(line []byte) {
+		last = line
+		_, _ = c.Stdout.Write(line)
+	})
+	if err != nil {
+		return err
+	}
+	switch op.Name {
+	case "hold.take":
+		var a struct {
+			Run string `json:"run"`
+		}
+		if err := json.Unmarshal(last, &a); err != nil || a.Run == "" {
+			return unreachable("the jig returned no run ID")
+		}
+		return c.rememberRun(a.Run)
+	case "hold.release":
+		return c.rememberRun("")
+	}
+	return nil
+}
+
+// stateFile remembers which run this client holds, by the jig's address. Clients that share a machine
+// can keep separate files with JIG_STATE.
+func (c *CLI) stateFile() string {
+	if f := c.Getenv("JIG_STATE"); f != "" {
+		return f
+	}
+	return filepath.Join(c.dir("XDG_STATE_HOME", ".local/state"), "runs.json")
+}
+
+func (c *CLI) knownRuns() (map[string]string, error) {
+	runs := map[string]string{}
+	b, err := os.ReadFile(c.stateFile())
+	if errors.Is(err, os.ErrNotExist) {
+		return runs, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &runs)
+	}
+	if err != nil {
+		return nil, usagef("the state file %s: %v", c.stateFile(), err)
+	}
+	return runs, nil
+}
+
+func (c *CLI) rememberRun(id string) error {
+	runs, err := c.knownRuns()
+	if err != nil {
+		return err
+	}
+	if id == "" {
+		delete(runs, c.client.base)
+	} else {
+		runs[c.client.base] = id
+	}
+	if err := writePrivate(c.stateFile(), runs); err != nil {
+		return usagef("cannot save the run ID, so set JIG_RUN=%s: %v", id, err)
+	}
+	return nil
+}
+
+func (c *CLI) record(ctx context.Context, args []string) error {
+	fs := pflag.NewFlagSet("run record", pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	out := fs.StringP("output", "o", "", "file to write")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
+		return usagef("use: jig run record <run> [-o file]")
+	}
+	id := fs.Arg(0)
+	if *out == "" {
+		*out = id + ".tar.gz"
+	}
+	if err := c.connect(); err != nil {
+		return err
+	}
+	resp, err := c.client.send(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(id)+"/record", nil, 0)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/gzip" {
+		if err := read(resp, func(line []byte) { _, _ = c.Stdout.Write(line) }); err != nil {
+			return err
+		}
+		return unreachable("the answer is no run record")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	tmp, err := os.CreateTemp(filepath.Dir(*out), ".jig-record-*")
+	if err != nil {
+		return usagef("%v", err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	n, err := io.Copy(tmp, resp.Body)
+	if err != nil {
+		_ = tmp.Close()
+		return unreachable("the download broke: %v", err)
+	}
+	if err := errors.Join(tmp.Chmod(0o644), tmp.Close(), os.Rename(tmp.Name(), *out)); err != nil {
+		return usagef("%v", err)
+	}
+	c.print(map[string]any{"ok": true, "observed": map[string]any{"run": id, "file": *out, "bytes": n}})
+	return nil
 }
 
 func (c *CLI) ops(ctx context.Context, args []string) error {
@@ -345,8 +450,17 @@ func (c *CLI) connect() error {
 	if v := c.Getenv("JIG_TOKEN"); v != "" {
 		s.Token = v
 	}
-	c.client, err = newClient(s)
-	return err
+	if c.client, err = newClient(s); err != nil {
+		return err
+	}
+	if c.client.run = c.Getenv("JIG_RUN"); c.client.run == "" {
+		runs, err := c.knownRuns()
+		if err != nil {
+			return err
+		}
+		c.client.run = runs[c.client.base]
+	}
+	return nil
 }
 
 func newClient(s settings) (*client, error) {

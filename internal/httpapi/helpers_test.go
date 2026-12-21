@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jescarri/electro-bench/internal/auth"
 	"github.com/jescarri/electro-bench/internal/core"
@@ -24,6 +25,7 @@ type jig struct {
 	run    string // sent as Jig-Run when set
 	tokens auth.Store
 	log    *syncBuffer
+	stop   func() // stops the service, as systemd would
 }
 
 type syncBuffer struct {
@@ -47,9 +49,15 @@ func (s *syncBuffer) String() string {
 func startJig(t *testing.T, opts core.Options, drivers ...core.Driver) *jig {
 	t.Helper()
 	log := &syncBuffer{}
+	if opts.DataDir == "" {
+		opts.DataDir = t.TempDir()
+	}
 	opts.Log = slog.New(slog.NewTextHandler(log, nil))
 	c, err := core.New(opts, drivers...)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
 	tokens := auth.Store{Path: filepath.Join(t.TempDir(), "tokens.json")}
@@ -58,10 +66,11 @@ func startJig(t *testing.T, opts core.Options, drivers ...core.Driver) *jig {
 		t.Fatal(err)
 	}
 	srv := httptest.NewUnstartedServer(nil)
-	srv.Config = httpapi.NewServer(httpapi.New(httpapi.Config{Core: c, Tokens: tokens, Log: opts.Log}), opts.Log)
+	srv.Config = httpapi.NewServer(httpapi.New(httpapi.Config{Core: c, Tokens: tokens, Log: opts.Log, Heartbeat: 50 * time.Millisecond}), opts.Log)
 	srv.Start()
-	t.Cleanup(srv.Close)
-	return &jig{t: t, url: srv.URL, token: token, tokens: tokens, log: log}
+	stop := func() { c.Close(); srv.Close() }
+	t.Cleanup(stop)
+	return &jig{t: t, stop: stop, url: srv.URL, token: token, tokens: tokens, log: log}
 }
 
 type reply struct {

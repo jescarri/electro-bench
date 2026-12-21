@@ -2,7 +2,9 @@ package httpapi_test
 
 import (
 	"io"
+	"net"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jescarri/electro-bench/internal/core"
@@ -43,5 +45,15 @@ func TestMissingAndWrongTokensGetTheSameRefusalEverywhere(t *testing.T) {
 	const exact = `{"ok":false,"error":{"code":"unauthorized","reason":"A valid token is required.","retryable":false}}` + "\n"
 	if want != exact {
 		t.Fatalf("refusal is %s, want %s", want, exact)
+	}
+
+	conn, err := net.Dial("tcp", strings.TrimPrefix(jig.url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = conn.Write([]byte("OPTIONS * HTTP/1.1\r\nHost: jig\r\nConnection: close\r\n\r\n"))
+	if b, _ := io.ReadAll(conn); !strings.HasPrefix(string(b), "HTTP/1.1 401 ") {
+		t.Fatalf("OPTIONS *: %s", b)
 	}
 }

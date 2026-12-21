@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,6 +30,7 @@ type horn struct{}
 
 func (horn) Name() string                       { return "horn" }
 func (horn) Health(context.Context) core.Health { return core.Health{Usable: true} }
+func (horn) Safe(context.Context) error         { return nil }
 func (horn) Operations() []core.Operation {
 	return []core.Operation{core.Op("horn.blow-hard", "Blow the horn.",
 		func(_ context.Context, _ *core.Call, in hornIn) (hornIn, error) {
@@ -39,7 +41,7 @@ func (horn) Operations() []core.Operation {
 				return in, core.Refuse("wrong_mode", false, "the horn is muted")
 			}
 			return in, nil
-		})}
+		}, core.Hold)}
 }
 
 // bench is the real service and an environment for the CLI.
@@ -51,10 +53,14 @@ type bench struct {
 func start(t *testing.T, drivers ...core.Driver) *bench {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	c, err := core.New(core.Options{Log: log}, drivers...)
+	c, err := core.New(core.Options{Log: log, DataDir: t.TempDir()}, drivers...)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
 	tokens := auth.Store{Path: filepath.Join(t.TempDir(), "tokens.json")}
 	token, err := tokens.Create("agent")
 	if err != nil {
@@ -65,6 +71,15 @@ func start(t *testing.T, drivers ...core.Driver) *bench {
 	return &bench{t: t, env: map[string]string{"HOME": t.TempDir(), "JIG_URL": srv.URL, "JIG_TOKEN": token}}
 }
 
+// take takes the jig, as every client must before it changes something.
+func (b *bench) take() *bench {
+	b.t.Helper()
+	if exit, out := b.jig("", "hold", "take"); exit != 0 {
+		b.t.Fatalf("take: exit %d, %s", exit, out)
+	}
+	return b
+}
+
 func (b *bench) jig(stdin string, args ...string) (exit int, out string) {
 	b.t.Helper()
 	var stdout bytes.Buffer
@@ -73,7 +88,7 @@ func (b *bench) jig(stdin string, args ...string) (exit int, out string) {
 }
 
 func TestAnOperationIsACommandWithFlagsFromItsSchema(t *testing.T) {
-	b := start(t, horn{})
+	b := start(t, horn{}).take()
 	exit, out := b.jig("", "horn", "blow-hard", "--volume", "3", "--long-tone", "--notes", `["a","b"]`)
 	var got struct {
 		OK       bool
@@ -125,7 +140,7 @@ func TestExitCodesAndJSONErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			b := start(t, horn{})
+			b := start(t, horn{}).take()
 			for k, v := range c.env {
 				b.env[k] = v
 			}
@@ -167,5 +182,47 @@ func TestLoginSavesTheTokenOnlyWhenItWorksAndOnlyForThatJig(t *testing.T) {
 	b.env["JIG_URL"] = other.URL
 	if exit, _ := b.jig("", "health"); exit != 2 {
 		t.Fatalf("exit %d", exit)
+	}
+}
+
+func TestTheRunIDIsRememberedAndASecondClientIsRefused(t *testing.T) {
+	first := start(t, horn{})
+	blow := []string{"horn", "blow-hard", "--volume", "1"}
+	if exit, out := first.jig("", blow...); exit != 4 || !strings.Contains(out, "no_hold") {
+		t.Fatalf("without the hold: exit %d, %s", exit, out)
+	}
+	first.take()
+	if exit, out := first.jig("", blow...); exit != 0 {
+		t.Fatalf("holder: exit %d, %s", exit, out)
+	}
+
+	second := &bench{t: t, env: map[string]string{"HOME": t.TempDir(), "JIG_URL": first.env["JIG_URL"], "JIG_TOKEN": first.env["JIG_TOKEN"]}}
+	for _, args := range [][]string{blow, {"hold", "take"}, {"hold", "release"}} {
+		if exit, out := second.jig("", args...); exit != 4 || !strings.Contains(out, `"holder":"agent"`) {
+			t.Fatalf("second client, %v: exit %d, %s", args, exit, out)
+		}
+	}
+	if exit, out := first.jig("", "hold", "take"); exit != 4 || !strings.Contains(out, "held") {
+		t.Fatalf("taking twice: exit %d, %s", exit, out)
+	}
+	if exit, out := first.jig("", blow...); exit != 0 {
+		t.Fatalf("the refused take lost the run ID: exit %d, %s", exit, out)
+	}
+	exit, out := first.jig("", "hold", "release")
+	if exit != 0 {
+		t.Fatalf("release: exit %d, %s", exit, out)
+	}
+	var released struct{ Observed struct{ Run string } }
+	_ = json.Unmarshal([]byte(out), &released)
+
+	file := filepath.Join(t.TempDir(), "record.tar.gz")
+	if exit, out := first.jig("", "run", "record", released.Observed.Run, "-o", file); exit != 0 {
+		t.Fatalf("record: exit %d, %s", exit, out)
+	}
+	if b, err := os.ReadFile(file); err != nil || !bytes.HasPrefix(b, []byte{0x1f, 0x8b}) {
+		t.Fatalf("%v, %d bytes", err, len(b))
+	}
+	if exit, out := first.jig("", "run", "record", "nope", "-o", file); exit != 2 || !strings.Contains(out, "unknown_run") {
+		t.Fatalf("unknown run: exit %d, %s", exit, out)
 	}
 }
