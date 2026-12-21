@@ -156,7 +156,9 @@ func (s *store) runs() ([]RunInfo, error) {
 			list = append(list, info)
 		}
 	}
-	return list, nil // the IDs start with the time, and ReadDir sorts them
+	// The IDs start with the time, but only to the second.
+	slices.SortStableFunc(list, func(a, b RunInfo) int { return a.Started.Compare(b.Started.Time) })
+	return list, nil
 }
 
 // closeCrashed marks runs that a crash left open.

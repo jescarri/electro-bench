@@ -324,5 +324,6 @@ func (c *Core) listJobs(context.Context, *Call, noInput) (jobList, error) {
 			out.Jobs = append(out.Jobs, info)
 		}
 	}
+	slices.SortStableFunc(out.Jobs, func(a, b JobInfo) int { return a.Started.Compare(b.Started.Time) })
 	return out, err
 }
