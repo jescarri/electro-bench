@@ -90,10 +90,22 @@ func (d *Driver) Dialer(timeout time.Duration) *net.Dialer {
 
 // dial is DialContext for HTTP transports.
 func (d *Driver) dial(timeout time.Duration) func(ctx context.Context, network, address string) (net.Conn, error) {
-	dialer := d.Dialer(timeout)
 	return func(ctx context.Context, _, address string) (net.Conn, error) {
-		return dialer.DialContext(ctx, "tcp4", address)
+		return d.dialChecked(ctx, address, timeout)
 	}
+}
+
+// dialChecked connects to host:port on the test WiFi. An address the dialer could not even try, such as IPv6, is
+// refused by the rule too.
+func (d *Driver) dialChecked(ctx context.Context, address string, timeout time.Duration) (net.Conn, error) {
+	if host, _, err := net.SplitHostPort(address); err == nil {
+		if ip, err := netip.ParseAddr(host); err == nil {
+			if e := d.Destination(ip); e != nil {
+				return nil, errRefused{e}
+			}
+		}
+	}
+	return d.Dialer(timeout).DialContext(ctx, "tcp4", address)
 }
 
 func mustAddr(s string) netip.Addr {

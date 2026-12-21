@@ -1,0 +1,9 @@
+{
+  "name": "jig-browser-check",
+  "private": true,
+  "description": "Headless Chromium through the jig's web proxy (ticket 09). Run with make check-browser.",
+  "type": "module",
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

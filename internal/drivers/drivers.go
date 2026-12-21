@@ -2,6 +2,7 @@
 package drivers
 
 import (
+	"log/slog"
 	"net/netip"
 
 	"github.com/jescarri/electro-bench/internal/benchconfig"
@@ -17,12 +18,16 @@ type Config struct {
 	WiFi        string       // interface of the test WiFi
 	Uplink      string       // the Ethernet side
 	WiFiNetwork netip.Prefix // of the access point
+	ProxyListen string       // address of the web proxy
+	Tokens      wifi.Tokens
+	Log         *slog.Logger
 }
 
 // All returns every driver, in the order they start. They reach their safe state in the opposite order.
 func All(cfg Config) []core.Driver {
 	return []core.Driver{
 		board.New(board.Options{Boards: cfg.Bench.Boards, Esptool: cfg.Esptool}),
-		wifi.New(wifi.Options{Interface: cfg.WiFi, Uplink: cfg.Uplink, Network: cfg.WiFiNetwork}),
+		wifi.New(wifi.Options{Interface: cfg.WiFi, Uplink: cfg.Uplink, Network: cfg.WiFiNetwork, ProxyListen: cfg.ProxyListen,
+			Tokens: cfg.Tokens, Log: cfg.Log}),
 	}
 }

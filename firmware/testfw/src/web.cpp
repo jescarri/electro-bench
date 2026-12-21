@@ -1,5 +1,7 @@
 // The board's own access point with a web server, as many products have for their setup: the jig joins it and
 // uses the pages.
+#include <WebSocketsServer.h>
+
 #include "command.h"
 #include "net.h"
 #if defined(ESP8266)
@@ -11,6 +13,7 @@ using WebServerT = WebServer;
 #endif
 
 static WebServerT server(80);
+static WebSocketsServer sockets(81);
 static bool serving = false;
 static String setting = "blue";
 
@@ -23,7 +26,36 @@ static String page() {
          "</body></html>";
 }
 
+// A page that talks to the board over a WebSocket on port 81: what is typed comes back as "echo <text>".
+static const char wsPage[] PROGMEM = R"(<!DOCTYPE html><html><head><title>testfw ws</title></head><body>
+<p>socket: <span id="state">connecting</span></p>
+<input id="text"><button id="send">Send</button>
+<ul id="log"></ul>
+<script>
+const ws = new WebSocket('ws://' + location.hostname + ':81/');
+ws.onopen = () => document.getElementById('state').textContent = 'open';
+ws.onclose = () => document.getElementById('state').textContent = 'closed';
+ws.onmessage = e => { const li = document.createElement('li'); li.textContent = e.data; document.getElementById('log').appendChild(li); };
+document.getElementById('send').onclick = () => ws.send(document.getElementById('text').value);
+</script></body></html>)";
+
+static void onSocket(uint8_t client, WStype_t type, uint8_t *payload, size_t length) {
+  if (type == WStype_CONNECTED) {
+    Serial.printf("ws connected %u\n", client);
+  } else if (type == WStype_DISCONNECTED) {
+    Serial.printf("ws disconnected %u\n", client);
+  } else if (type == WStype_TEXT) {
+    String text;
+    text.reserve(length);
+    for (size_t i = 0; i < length; i++) text += static_cast<char>(payload[i]);
+    Serial.printf("ws message %s\n", text.c_str());
+    String reply = "echo " + text;
+    sockets.sendTXT(client, reply);
+  }
+}
+
 static void routes() {
+  server.on("/ws", HTTP_GET, [] { server.send_P(200, "text/html", wsPage); });
   server.on("/", HTTP_GET, [] { server.send(200, "text/html", page()); });
   server.on("/api/setting", HTTP_GET, [] { server.send(200, "application/json", "{\"value\":\"" + setting + "\"}"); });
   server.on("/setting", HTTP_POST, [] {
@@ -56,6 +88,8 @@ static Command apStart("ap-start", "<ssid> <password> [ip]: start an own access 
   if (!serving) {
     routes();
     server.begin();
+    sockets.begin();
+    sockets.onEvent(onSocket);
     serving = true;
   }
   Serial.printf("ap started %s\n", WiFi.softAPIP().toString().c_str());
@@ -72,5 +106,7 @@ static Command apClients("ap-clients", ": print how many devices are on the own 
 });
 
 static Loop web([] {
-  if (serving) server.handleClient();
+  if (!serving) return;
+  server.handleClient();
+  sockets.loop();
 });

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -40,13 +41,19 @@ type Options struct {
 	DHCP func(ctx context.Context, iface string) (netip.Prefix, error)
 	// Bind is the interface that requests to the board are bound to; default Interface. "-" binds to none.
 	Bind string
+	// ProxyListen is the web proxy's address, such as eth0:8081; empty for no proxy. Tokens checks its logins.
+	ProxyListen string
+	Tokens      Tokens
+	Log         *slog.Logger
 }
 
 // Driver implements core.Driver.
 type Driver struct {
-	opts Options
-	core *core.Core
-	ctx  context.Context // ends when the service stops
+	opts  Options
+	core  *core.Core
+	ctx   context.Context // ends when the service stops
+	proxy *proxy
+	quit  context.CancelFunc
 
 	change sync.Mutex // held while the mode changes; taken before mu
 
@@ -99,6 +106,9 @@ func New(opts Options) *Driver {
 	if opts.Bind == "" {
 		opts.Bind = opts.Interface
 	}
+	if opts.Log == nil {
+		opts.Log = slog.Default()
+	}
 	if opts.Resolvers == nil {
 		opts.Resolvers = func() ([]string, error) { return resolvers("/etc/resolv.conf") }
 	}
@@ -111,12 +121,26 @@ func (*Driver) Name() string { return "wifi" }
 // Start implements core.Starter.
 func (d *Driver) Start(ctx context.Context, c *core.Core) error {
 	d.core = c
-	d.ctx = context.WithoutCancel(ctx)
+	d.ctx, d.quit = context.WithCancel(context.WithoutCancel(ctx))
+	if d.opts.ProxyListen != "" {
+		if d.opts.Tokens == nil {
+			return errors.New("the web proxy needs Tokens")
+		}
+		d.startProxy(d.ctx)
+	}
 	return nil
 }
 
 // Stop implements core.Stopper. The safe state has already turned the WiFi off.
-func (d *Driver) Stop() error { return nil }
+func (d *Driver) Stop() error {
+	if d.proxy != nil {
+		d.proxy.stop()
+	}
+	if d.quit != nil {
+		d.quit()
+	}
+	return nil
+}
 
 func (d *Driver) event(typ string, data map[string]any) {
 	if d.core != nil {
@@ -135,7 +159,22 @@ func (d *Driver) Health(context.Context) core.Health {
 	d.mu.Lock()
 	detail := map[string]any{"mode": d.mode, "interface": d.opts.Interface, "network": d.opts.Network.String()}
 	d.mu.Unlock()
+	proxyDown := ""
+	if d.proxy != nil {
+		select {
+		case <-d.proxy.ready:
+			if d.proxy.err != nil {
+				proxyDown = fmt.Sprintf("The web proxy does not listen on %s: %v", d.opts.ProxyListen, d.proxy.err)
+			} else {
+				detail["proxy"] = d.proxy.addr
+			}
+		default:
+			proxyDown = fmt.Sprintf("The web proxy waits for an address on %s.", d.opts.ProxyListen)
+		}
+	}
 	switch {
+	case proxyDown != "":
+		return core.Health{Reason: proxyDown, Detail: detail}
 	case !d.opts.System.HasInterface(d.opts.Interface):
 		return core.Health{Reason: fmt.Sprintf("The Pi has no WiFi interface %s.", d.opts.Interface), Detail: detail}
 	case len(missing) > 0:

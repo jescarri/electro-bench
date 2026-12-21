@@ -88,7 +88,7 @@ func TestTheJigJoinsTheBoardsWiFiAndUsesItsPages(t *testing.T) {
 			t.Errorf("the board reaches the Pi's port %d", port)
 		}
 	}
-	if r := j.Op("wifi.http", `{"url":"http://`+board+`:81/","timeout_ms":3000}`); !r.OK || strings.Contains(r.Body, `"answered":true`) {
+	if r := j.Op("wifi.http", `{"url":"http://`+board+`:82/","timeout_ms":3000}`); !r.OK || strings.Contains(r.Body, `"answered":true`) {
 		t.Errorf("a port where nothing listens: %s", r.Body)
 	}
 	j.Observe("wifi.off", "", nil)

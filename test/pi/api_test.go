@@ -8,8 +8,14 @@ import (
 	"time"
 )
 
-// The API answers on the Ethernet interface and on no other address of the Pi.
-func TestTheAPIListensOnEthernetOnly(t *testing.T) {
+// The API and the web proxy answer on the Ethernet interface and on no other address of the Pi.
+func TestTheAPIAndTheProxyListenOnEthernetOnly(t *testing.T) {
+	for _, port := range []string{"8080", "8081"} {
+		t.Run(port, func(t *testing.T) { listensOnEthernetOnly(t, port) })
+	}
+}
+
+func listensOnEthernetOnly(t *testing.T, port string) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		t.Fatal(err)
@@ -26,7 +32,7 @@ func TestTheAPIListensOnEthernetOnly(t *testing.T) {
 			if ip.IsLinkLocalUnicast() {
 				host += "%" + i.Name
 			}
-			conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, "8080"), 2*time.Second)
+			conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), 2*time.Second)
 			answers := err == nil
 			if answers {
 				_ = conn.Close()
@@ -39,6 +45,6 @@ func TestTheAPIListensOnEthernetOnly(t *testing.T) {
 		}
 	}
 	if !ethernet {
-		t.Error("the API does not answer on eth0")
+		t.Errorf("nothing answers on eth0 port %s", port)
 	}
 }

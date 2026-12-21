@@ -227,3 +227,11 @@ also needs the auto-reset circuit on the FTDI adapter.
 - `wifi.http` follows redirects, each checked by the destination rule like the first address, unless `no_redirect` is set. It accepts
   `https://` without checking the certificate, because boards make their own. The destination rule is `Driver.Destination` and the dialer
   built on it, `Driver.Dialer`, which ticket 09 uses; the dialer binds to `wlan0`.
+- **Web proxy** (ticket 09). The code that listens on an interface moved from `cmd/jigd` to `internal/listen`, which the API and the proxy share.
+  The core gained `Core.Use`: work of the holder outside an operation, such as proxy traffic, is admitted and renews the hold. A plain request
+  holds the jig while it runs; a tunnel renews it with every read, so an idle WebSocket does not keep the jig forever. The proxy answers 407
+  to a missing or wrong login and 403 with a `Jig-Error` header to anything else it refuses. It handles plain requests, upgrades in them, and
+  `CONNECT`, because Chromium tunnels WebSockets through an HTTP proxy. Every connection goes through `Driver.Dialer`, whose check runs on the
+  address being connected to, so there is no second lookup between the check and the connection.
+- The Playwright check runs on this machine against the bench: `make check-browser` (`test/browser/check.sh`), not in `make check-pi`, which runs
+  on the Pi.
