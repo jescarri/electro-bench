@@ -404,13 +404,14 @@ func TestATimeLimitHoldsWhileTheBoardKeepsPrinting(t *testing.T) {
 			select {
 			case <-stop:
 				return
-			default:
+			case <-time.After(5 * time.Millisecond): // twice as fast as 921600 baud
 				mini.print(t, strings.Repeat("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", 30))
 			}
 		}
 	})
 	defer wg.Wait()
 	defer close(stop)
+	time.Sleep(400 * time.Millisecond) // 64 KB, so that every search is slow
 	began := time.Now()
 	var w waited
 	jig.Observe("serial.wait", `{"pattern":"(a|b)*[ac]{20}(a|c)*x","timeout_ms":500}`, &w)
