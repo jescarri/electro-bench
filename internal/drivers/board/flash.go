@@ -32,7 +32,7 @@ type flashOut struct {
 	Erased    bool    `json:"erased" jsonschema:"whether the whole flash was erased first"`
 	Bytes     int64   `json:"bytes"`
 	Seconds   float64 `json:"seconds"`
-	Position  int64   `json:"position" jsonschema:"where the serial log was before the reset: read or wait for the boot log from here"`
+	Position  int64   `json:"position" jsonschema:"where the log of the boot after the flash starts: read or wait from here"`
 }
 
 func (d *Driver) haveEsptool() *core.Error {

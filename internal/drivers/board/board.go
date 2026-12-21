@@ -143,7 +143,7 @@ type resetIn struct {
 type resetOut struct {
 	Board    string `json:"board"`
 	Mode     string `json:"mode"`
-	Position int64  `json:"position" jsonschema:"where the serial log was before the reset: read or wait from here"`
+	Position int64  `json:"position" jsonschema:"where the log of this boot starts: read or wait from here"`
 }
 
 type readIn struct {
@@ -246,15 +246,16 @@ func (d *Driver) resetTo(id, mode string) (resetOut, error) {
 	out := resetOut{Mode: mode}
 	err := d.conn.with(id, func(p Port, b *benchconfig.Board) error {
 		out.Board = b.ID
-		out.Position = d.log.setMark()
+		// The new log starts while the chip is held in reset: what it printed before has arrived by then.
+		mark := func(bool) error { out.Position = d.log.setMark(); return nil }
 		type step struct {
 			set  func(bool) error
 			on   bool
 			wait time.Duration
 		}
-		steps := []step{{p.SetDTR, false, 0}, {p.SetRTS, true, 100 * time.Millisecond}, {p.SetRTS, false, 0}}
+		steps := []step{{p.SetDTR, false, 0}, {p.SetRTS, true, 100 * time.Millisecond}, {mark, true, 0}, {p.SetRTS, false, 0}}
 		if mode == "bootloader" {
-			steps = []step{{p.SetDTR, false, 0}, {p.SetRTS, true, 100 * time.Millisecond},
+			steps = []step{{p.SetDTR, false, 0}, {p.SetRTS, true, 100 * time.Millisecond}, {mark, true, 0},
 				{p.SetDTR, true, 0}, {p.SetRTS, false, 50 * time.Millisecond}, {p.SetDTR, false, 0}}
 		}
 		for _, s := range steps {
