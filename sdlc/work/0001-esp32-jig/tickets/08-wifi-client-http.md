@@ -1,6 +1,6 @@
 # 08: WiFi client and HTTP requests
 
-Status: todo
+Status: done
 Blocked by: 07
 Type: feature
 
@@ -15,14 +15,14 @@ start its own access point with a small web server.
 
 ## Acceptance criteria
 
-- [ ] A scan lists networks. An empty list is returned only when the scan ran; a scan that could not run is a jig error (R13, R26).
-- [ ] The jig joins by SSID and password and reports its address. A wrong password, a missing network and no DHCP answer are told apart (R13).
-- [ ] The Pi's default route and DNS do not change while in client mode (R13).
-- [ ] A board network that overlaps the Ethernet addresses is a jig error (R26).
-- [ ] The agent sends any method, headers and body, and gets status, headers and body, in both WiFi modes (R14).
-- [ ] Requests to any address outside the test WiFi are refused, including through redirects and names that resolve elsewhere (R15).
-- [ ] In client mode the board's network cannot reach the API, the proxy port or SSH (R15).
-- [ ] A board that does not answer is an observation; WiFi being off is a jig error (R26).
+- [x] A scan lists networks. An empty list is returned only when the scan ran; a scan that could not run is a jig error (R13, R26).
+- [x] The jig joins by SSID and password and reports its address. A wrong password, a missing network and no DHCP answer are told apart (R13).
+- [x] The Pi's default route and DNS do not change while in client mode (R13).
+- [x] A board network that overlaps the Ethernet addresses is a jig error (R26).
+- [x] The agent sends any method, headers and body, and gets status, headers and body, in both WiFi modes (R14).
+- [x] Requests to any address outside the test WiFi are refused, including through redirects and names that resolve elsewhere (R15).
+- [x] In client mode the board's network cannot reach the API, the proxy port or SSH (R15).
+- [x] A board that does not answer is an observation; WiFi being off is a jig error (R26).
 
 ## Proof
 

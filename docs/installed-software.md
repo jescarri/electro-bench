@@ -12,14 +12,38 @@ Everything this project installed on the development machine and the Pi, and how
 | arduino-cli | 1.6.1 | GitHub release, checksum verified | Saved build output (ticket 04) | `~/.local/bin/arduino-cli`, `~/.arduino15/` | delete both |
 | Arduino core for ESP32 | 4.0.0 | espressif.github.io board index | As above | `~/.arduino15/packages/esp32/` (9 GB) | `arduino-cli core uninstall esp32:esp32` |
 
-No system package was installed and no system file was changed. `jig login` saves the jig's address and token in `~/.config/jig/config.json`.
+| mosquitto | 2.0.22-5build1 | Ubuntu, `apt-get install --no-install-recommends`, with `policy-rc.d` so that its service never started | The MQTT driver's tests run the real broker (ticket 10) | the package, user `mosquitto`; `mosquitto.service` disabled and masked | `sudo systemctl unmask mosquitto`, `sudo apt-get purge mosquitto` |
+| Playwright | 1.66.1 | npm, pinned in `test/browser/package.json` | Headless Chromium through the web proxy (ticket 09, `make check-browser`) | `test/browser/node_modules/` | delete it |
+| Test firmware libraries | `links2004/WebSockets` 2.6.1, `knolleary/PubSubClient` 2.8 | PlatformIO, pinned in `firmware/testfw/platformio.ini` | WebSocket page (ticket 09) and MQTT client (ticket 10) of the test firmware | `firmware/testfw/.pio/libdeps/` | delete it |
+| Chrome Headless Shell | 161.0.8219.4 (Playwright build 1260) | `npx playwright install chromium` | As above | `~/.cache/ms-playwright/` (also Playwright's full Chromium and ffmpeg, which it downloads with it) | delete it |
+| Libraries for Chromium | libatk1.0-0t64 2.60.4, libatk-bridge2.0-0t64 2.60.4, libatspi2.0-0t64 2.60.4, libxdamage1 1.1.7, libasound2t64 1.2.15.3 | Ubuntu, `apt-get install --no-install-recommends` | Chrome Headless Shell needs them | the packages | `sudo apt-get remove` them |
+
+Ubuntu's AppArmor profile for mosquitto lets it read configuration only under `/etc/mosquitto`, so for the MQTT driver's tests, which keep their files in `/tmp/jig-mqtt-*`,
+this rule was added on 2026-12-21 (without it the tests fail with a message that names it):
+`echo 'owner /tmp/jig-mqtt-*/** r,' | sudo tee /etc/apparmor.d/local/mosquitto && sudo apparmor_parser -r /etc/apparmor.d/mosquitto`. To undo it, delete the
+file and run the second command again. The Pi has AppArmor off.
+
+Apart from those packages and `/etc/apparmor.d/local/mosquitto`, no system package was installed and no system file was changed. `jig login` saves the jig's address and token in
+`~/.config/jig/config.json`.
 
 ## Raspberry Pi (`electrobench`)
 
+`make deploy` runs `deploy/install.sh`, which makes every change below and nothing else. It is safe to repeat. To undo all of it, do the
+Remove column from the bottom row up.
+
 | Name | Version | Source | Why | What it changed | Remove |
 | --- | --- | --- | --- | --- | --- |
-| jigd | this repo | `make deploy` | The jig's service | `/opt/jig/`, `/etc/jig/bench.yaml`, `/var/lib/jig/`, `/run/systemd/system/jigd.service` (gone after a reboot) | `systemctl stop jigd`, delete the unit and the three folders |
-| esptool | 5.7.0, arm64 | GitHub release, SHA-256 pinned in `deploy/fetch-esptool.sh` | Flashes the board (ticket 05) | `/opt/jig/esptool-5.7.0/`, link `/opt/jig/esptool` | delete them |
+| hostapd | 2:2.10-24+rpt3+deb13u2 | Debian | The jig runs it as the access point (ticket 07) | the package; `hostapd.service` masked | `apt-get purge hostapd`, `systemctl unmask hostapd` |
+| mosquitto | 2.0.21-1 | Debian | The jig runs it as the MQTT broker (ticket 10) | the package, user `mosquitto`; `mosquitto.service` masked, so it never ran | `apt-get purge mosquitto`, `systemctl unmask mosquitto` |
+| dnsmasq | | | The jig runs `dnsmasq-base` (already installed) for DHCP and DNS | `dnsmasq.service` masked (`/etc/systemd/system/dnsmasq.service` links to `/dev/null`), so a later `dnsmasq` package cannot start its own | `systemctl unmask dnsmasq` |
+| Radios | | | WiFi and Bluetooth for the drivers | both unblocked with `rfkill`; NetworkManager's saved WiFi state set to on (`nmcli radio wifi on`), because it blocks WiFi at boot otherwise | `nmcli radio wifi off`, `rfkill block bluetooth` |
+| WiFi country | CA | | Channels and power allowed in Canada | `/etc/modprobe.d/jig-wifi-country.conf` (`options cfg80211 ieee80211_regdom=CA`), and `iw reg set CA` until the next boot | delete the file and reboot |
+| NetworkManager | | | The jig runs WiFi on `wlan0` itself; `eth0` stays with NetworkManager | `/etc/NetworkManager/conf.d/90-jig.conf` (`unmanaged-devices=interface-name:wlan0`) | delete it, `nmcli general reload conf`, `nmcli device set wlan0 managed yes` |
+| Network rollback | | this repo | Undoes the NetworkManager change if SSH stops working during the install | `/opt/jig/net-rollback.sh`; while an install runs, `/var/lib/jig-install/` and the transient unit `jig-net-rollback.timer` | delete them |
+| jigd | this repo | `make deploy` | The jig's service, started on boot, restarted after a crash | `/opt/jig/jigd`, `/etc/systemd/system/jigd.service` (enabled), `/etc/jig/bench.yaml` (only when missing), `/var/lib/jig/` (tokens, bundles, runs) | `systemctl disable --now jigd`, delete the unit and the three folders |
+| esptool | 5.7.0, arm64 | GitHub release, SHA-256 pinned in `deploy/fetch-esptool.sh` | Flashes the board (ticket 05) | `/opt/jig/esptool-5.7.0/`, link `/opt/jig/esptool`, `/opt/jig/fetch-esptool.sh` | delete them |
+
+Before ticket 06, `make deploy` put the unit in `/run/systemd/system/`; the install removes it.
 
 `/home/jescarri/esp8266-flash-backup/` holds the first 4 MB of the ESP8266's flash as it was before this project wrote to it (its old firmware
 uses no more; reading above 4 MB fails). It may contain WiFi credentials, so only its owner can read it. To restore it:

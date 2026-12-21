@@ -2,6 +2,8 @@ version: "2"
 linters:
   enable: [errorlint, gocritic, misspell, revive, unconvert, wastedassign]
   settings:
+    misspell:
+      ignore-rules: [mosquitto]
     revive:
       rules:
         - name: var-naming

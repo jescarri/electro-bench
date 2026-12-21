@@ -1,6 +1,6 @@
 # 07: WiFi access point
 
-Status: todo
+Status: done
 Blocked by: 05, 06
 Type: feature
 
@@ -14,17 +14,17 @@ commands to join a network and to try a connection to a given address.
 
 ## Acceptance criteria
 
-- [ ] WiFi is off, access point or client. A conflicting request is refused and names the current mode (R10).
-- [ ] The agent sets SSID, password and channel. An invalid value is refused before the radio is touched (R11).
-- [ ] Devices get an address, and each join and leave is on the timeline with its address (R11).
-- [ ] Internet access is off by default, and changes without the board losing its connection (R12).
-- [ ] With internet off, the Pi forwards nothing and resolves no outside names (R12).
-- [ ] From the board, only DHCP, DNS and the broker port on the Pi are reachable. The API, the proxy port and SSH fail (R15).
-- [ ] With internet on, the board reaches a public address, but no private address on the Ethernet side (R15).
-- [ ] No IPv6 path gets around these rules (R15).
-- [ ] hostapd failing or dying is a jig error with a reason, and WiFi is then reported as off (R26, R27).
-- [ ] The safe state turns WiFi off and removes the firewall table and forwarding (R24).
-- [ ] Passwords are not in logs or run records (N6).
+- [x] WiFi is off, access point or client. A conflicting request is refused and names the current mode (R10).
+- [x] The agent sets SSID, password and channel. An invalid value is refused before the radio is touched (R11).
+- [x] Devices get an address, and each join and leave is on the timeline with its address (R11).
+- [x] Internet access is off by default, and changes without the board losing its connection (R12).
+- [x] With internet off, the Pi forwards nothing and resolves no outside names (R12).
+- [x] From the board, only DHCP, DNS and the broker port on the Pi are reachable. The API, the proxy port and SSH fail (R15).
+- [x] With internet on, the board reaches a public address, but no private address on the Ethernet side (R15).
+- [x] No IPv6 path gets around these rules (R15).
+- [x] hostapd failing or dying is a jig error with a reason, and WiFi is then reported as off (R26, R27).
+- [x] The safe state turns WiFi off and removes the firewall table and forwarding (R24).
+- [x] Passwords are not in logs or run records (N6).
 
 ## Proof
 

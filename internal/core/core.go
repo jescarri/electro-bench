@@ -84,6 +84,8 @@ type Core struct {
 	late     []*run             // ended runs that are not saved as ended yet
 	unsaved  map[string]JobInfo // ended jobs that the disk had no room for
 	stopping bool
+
+	capabilities []any // see Offer
 }
 
 // New registers the drivers' operations next to the core's own.

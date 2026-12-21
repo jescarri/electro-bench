@@ -390,3 +390,17 @@ func (c *Core) watchExpiry() {
 		}
 	}
 }
+
+var traffic = &Operation{NeedsHold: true}
+
+// Use admits work that the holder does outside an operation, such as traffic through the web proxy. It refuses a
+// client that does not hold the jig under runID, and otherwise renews the hold until done is called. The returned
+// context ends with the run, also when the hold expires.
+func (c *Core) Use(client, runID string) (ctx context.Context, done func(), err error) {
+	r, _, err := c.enter(traffic, client, runID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var once sync.Once
+	return r.ctx, func() { once.Do(func() { c.leave(r) }) }, nil
+}

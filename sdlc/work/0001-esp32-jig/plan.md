@@ -180,7 +180,8 @@ also needs the auto-reset circuit on the FTDI adapter.
   after the port opens, at about 315 KB/s, until the board prints something new. More bytes than the line can carry are therefore treated as a
   replay: the driver drops them, resets the adapter over USB, which does not reset the board, and notes it on the timeline. What the adapter
   delivers in the first 20 ms after opening is dropped too, because it was received before the port was open.
-- `make deploy` installs a systemd unit in `/run`, not a transient one, because the hardware tests stop and restart the service.
+- `make deploy` installed a systemd unit in `/run` until ticket 06. Since then it runs the install (`deploy/install.sh`), which is safe to repeat and
+  installs the unit in `/etc`.
 - `internal/jigtest/` is new: it runs the service with fake drivers for the tests of every driver package and of `test/pi`.
 - **PlatformIO reports less than planned** (ticket 04). `pio run` does not write `idedata.json`; `pio run -t idedata` does, and the CLI says so when the
   file is missing or older than `platformio.ini`. The file has no flash mode, speed or size, so such a bundle says `keep`: use what is in the image. For
@@ -206,3 +207,46 @@ also needs the auto-reset circuit on the FTDI adapter.
   unbound and bound the driver, which a real plug does not do, so it is not known whether pulling the cable causes this too.
 - The replug test resets the adapter's USB side before it binds the driver, as plugging in does. Without that, the first 64 bytes after a replug were
   lost in 8 of 14 tries on the CP2104; with it in 0 of 24, and closing and opening the port alone lost nothing in 14 tries.
+- Tickets 06 to 10 are built on one branch and merged by one MR, at Jesus's request.
+- **NetworkManager blocks WiFi on boot** (ticket 06) when its saved radio state is off, also for an interface it does not manage. `rfkill unblock`
+  alone was undone by the next reboot, so the install also turns the radio on with `nmcli radio wifi on`.
+- The WiFi country is set with a `cfg80211` module option in `/etc/modprobe.d/`; the Pi has no `raspi-config`. The packages' services are masked,
+  `dnsmasq.service` too although only `dnsmasq-base` is installed, so that a later package cannot start one.
+- **WiFi access point** (ticket 07). Internet access is switched by replacing the jig's nftables table in one transaction, setting
+  `forwarding` on `wlan0` and `eth0` only (not `net.ipv4.ip_forward` for every interface), and writing the Pi's DNS servers into a file that
+  dnsmasq reads again when it changes; dnsmasq runs without a cache, so with internet off no outside name resolves. Neither program restarts.
+  The safe state sets both `forwarding` values to 0, because after a crash the old value is unknown and the Pi forwards nothing else.
+  IPv6 is turned off on `wlan0` and dropped by the firewall. `jigd` has flags for the interfaces and the network (`--wifi`, `--uplink`,
+  `--wifi-network`; later tickets add `--proxy-listen`, default `eth0:8081`, and `--mqtt-listen`, default `eth0:1883`, the agent's side of
+  the broker). `wifi.ap-start` also takes `internet`, so that a test can start with it on; `wifi.internet` switches it afterwards. hostapd
+  does not know a device's address when it joins, so the `joined` event has the MAC address, and an `address` event follows with the
+  address from dnsmasq's DHCPACK; `left` has both.
+- The driver tests use the test binary itself as fake hostapd, dnsmasq and wpa_supplicant, started under those names, and a fake for the
+  commands that change the Pi's network (`ip`, `nft`, sysctl). What the firewall lets through is proven on the Pi only.
+- **WiFi client** (ticket 08). wpa_supplicant reports a wrong password or a network it cannot find only on its control socket, not on its
+  output, so the driver attaches to that socket. The network is disabled in its file until the jig listens, and the file holds the key derived
+  from the password, not the password. The address comes from `github.com/insomniacslk/dhcp` (`nclient4`), which takes the address and its
+  network and nothing else. The lease is not renewed; a board's access point leases for an hour or more, longer than a run.
+- `wifi.http` follows redirects, each checked by the destination rule like the first address, unless `no_redirect` is set. It accepts
+  `https://` without checking the certificate, because boards make their own. The destination rule is `Driver.Destination` and the dialer
+  built on it, `Driver.Dialer`, which ticket 09 uses; the dialer binds to `wlan0`.
+- **Web proxy** (ticket 09). The code that listens on an interface moved from `cmd/jigd` to `internal/listen`, which the API and the proxy share.
+  The core gained `Core.Use`: work of the holder outside an operation, such as proxy traffic, is admitted and renews the hold. A plain request
+  holds the jig while it runs; a tunnel renews it with every read, so an idle WebSocket does not keep the jig forever. The proxy answers 407
+  to a missing or wrong login and 403 with a `Jig-Error` header to anything else it refuses. It handles plain requests, upgrades in them, and
+  `CONNECT`, because Chromium tunnels WebSockets through an HTTP proxy. Every connection goes through `Driver.Dialer`, whose check runs on the
+  address being connected to, so there is no second lookup between the check and the connection.
+- The Playwright check runs on this machine against the bench: `make check-browser` (`test/browser/check.sh`), not in `make check-pi`, which runs
+  on the Pi.
+- **MQTT broker** (ticket 10). The core gained capabilities: a driver offers one with `Core.Offer`, another finds it with `core.Capability`.
+  `core.AccessPoint` gives the Pi's address on the access point, or a refusal that names the mode, and tells when access point mode ends. The
+  jig writes mosquitto's password files itself, in the `$7$` (PBKDF2-SHA512) form of `mosquitto_passwd`, so no password is on a command line.
+  mosquitto runs with `user root` on the Pi, so that it can read those files, which only root may read. The jig's own client
+  (`github.com/eclipse/paho.mqtt.golang`) subscribes to `#` on a third listener on `127.0.0.1:18830`; clients connecting and disconnecting
+  come from mosquitto's log. `mqtt.subscribe` is a stream that ends after a count or a time limit, so `jig mqtt subscribe` ends by itself.
+- The child-program code moved from the WiFi driver to `internal/proc` (`proc.Start`), because the broker uses it too.
+- Ubuntu's AppArmor profile for mosquitto keeps it from reading a configuration outside `/etc/mosquitto`. The MQTT driver tests fail on such a
+  machine with a message that names the one-line local rule to add (`docs/installed-software.md`); they passed on the Pi, which has AppArmor off.
+- Review (security): in client mode the board's DHCP answer sets the network that the jig routes to the WiFi. A hostile board handing
+  out `0.0.0.0/1` would have taken the Pi's own traffic to half the internet. The jig now takes a board network only inside the private
+  ranges of RFC 1918 and no wider than a /16 (`wifi_network_refused`).
