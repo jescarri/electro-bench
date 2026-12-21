@@ -1,0 +1,21 @@
+# Bench config: the boards the jig knows and how they are wired to the Pi. Lives on the Pi in
+# /etc/jig/bench.yaml. Restart jigd after a change: systemctl restart jigd
+#
+# usb: vendor and product as in lsusb. serial and path are optional. Many adapters share the serial number
+# "0001"; then add the path of the USB port, as jig health shows it.
+# baud: speed of the serial log after a reset. The boot ROM of an ESP8266 with a 26 MHz crystal prints at
+# 74880, so its first lines are only readable at that speed.
+boards:
+  - id: d1-mini-esp8266
+    chip: esp8266
+    usb: {vendor: "10c4", product: "ea60", serial: "0001"}
+    baud: 74880
+
+  - id: d1-mini-esp32
+    chip: esp32
+    usb: {vendor: "10c4", product: "ea60", serial: "02688343"}
+    # The wiring of ticket 15, not connected yet:
+    # gpio:
+    #   button: {pin: 17, direction: output, drive: open-drain, active: low, idle: inactive}
+    #   sensor: {pin: 27, direction: output, drive: push-pull, active: high, idle: inactive}
+    #   status: {pin: 22, direction: input, active: high}

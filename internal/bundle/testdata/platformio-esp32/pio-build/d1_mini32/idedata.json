@@ -1,0 +1,23 @@
+{
+  "build_type": "release",
+  "env_name": "d1_mini32",
+  "cc_path": "/home/user/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32-elf-gcc",
+  "prog_path": "@ROOT@/.pio/build/d1_mini32/firmware.elf",
+  "extra": {
+    "flash_images": [
+      {
+        "offset": "0x1000",
+        "path": "@ROOT@/.pio/build/d1_mini32/bootloader.bin"
+      },
+      {
+        "offset": "0x8000",
+        "path": "@ROOT@/.pio/build/d1_mini32/partitions.bin"
+      },
+      {
+        "offset": "0xe000",
+        "path": "@ROOT@/packages/boot_app0.bin"
+      }
+    ],
+    "application_offset": "0x10000"
+  }
+}

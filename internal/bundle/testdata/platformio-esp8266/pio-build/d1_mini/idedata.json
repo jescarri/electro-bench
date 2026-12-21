@@ -1,0 +1,9 @@
+{
+  "build_type": "release",
+  "env_name": "d1_mini",
+  "cc_path": "/home/user/.platformio/packages/toolchain-xtensa/bin/xtensa-lx106-elf-gcc",
+  "prog_path": "@ROOT@/.pio/build/d1_mini/firmware.elf",
+  "extra": {
+    "flash_images": []
+  }
+}

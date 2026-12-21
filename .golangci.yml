@@ -1,0 +1,17 @@
+version: "2"
+linters:
+  enable: [errorlint, gocritic, misspell, revive, unconvert, wastedassign]
+  settings:
+    revive:
+      rules:
+        - name: var-naming
+        - name: receiver-naming
+        - name: unused-parameter
+        - name: early-return
+        - name: redefines-builtin-id
+          disabled: true
+formatters:
+  enable: [gofmt, goimports]
+  settings:
+    goimports:
+      local-prefixes: [github.com/jescarri/electro-bench]

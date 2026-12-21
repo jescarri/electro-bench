@@ -1,0 +1,5 @@
+/bin/
+.pio/
+/firmware/**/build/
+# Saved build output that the tests need, whatever a global gitignore says.
+!/internal/bundle/testdata/**/build/

@@ -1,6 +1,6 @@
 # 03: Serial and reset on the D1 Mini
 
-Status: todo
+Status: done
 Blocked by: 02
 Type: feature
 
@@ -16,15 +16,15 @@ Use `go.bug.st/serial` with `InitialStatusBits` set so DTR and RTS are both rele
 
 ## Acceptance criteria
 
-- [ ] The bench config lists boards by USB identity, chip and GPIO lines. Operations take a board ID that defaults to the connected board (N9).
-- [ ] Two known boards connected at once is a jig error naming both. Two boards with the same USB serial number are told apart by USB path (N9).
-- [ ] The board can be reset into its firmware or its bootloader (R6).
-- [ ] After a reset, the log includes the first line the boot ROM prints (R7).
-- [ ] Serial can be read from an earlier position, followed live, and waited on. A time limit passing is an observation (R8).
-- [ ] The agent can write to the board and change the speed. Bytes that are not text survive reading and saving unchanged (R9).
-- [ ] Opening the port 50 times and restarting the service 10 times causes no reset (N1).
-- [ ] Unplugging gives `board_not_connected`, and plugging in again works without a restart (N8).
-- [ ] Health says whether the board is usable, and why not (R27).
+- [x] The bench config lists boards by USB identity, chip and GPIO lines. Operations take a board ID that defaults to the connected board (N9).
+- [x] Two known boards connected at once is a jig error naming both. Two boards with the same USB serial number are told apart by USB path (N9).
+- [x] The board can be reset into its firmware or its bootloader (R6).
+- [x] After a reset, the log includes the first line the boot ROM prints (R7).
+- [x] Serial can be read from an earlier position, followed live, and waited on. A time limit passing is an observation (R8).
+- [x] The agent can write to the board and change the speed. Bytes that are not text survive reading and saving unchanged (R9).
+- [x] Opening the port 50 times and restarting the service 10 times causes no reset (N1).
+- [x] Unplugging gives `board_not_connected`, and plugging in again works without a restart (N8).
+- [x] Health says whether the board is usable, and why not (R27).
 
 ## Proof
 

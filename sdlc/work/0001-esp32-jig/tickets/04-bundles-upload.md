@@ -1,6 +1,6 @@
 # 04: Bundles and upload
 
-Status: todo
+Status: done
 Blocked by: 02
 Type: feature
 
@@ -17,14 +17,14 @@ Install the three build tools on the development machine and add them to `docs/i
 
 ## Acceptance criteria
 
-- [ ] The CLI recognises each project type and builds a bundle from its real output, with no built-in offsets (R1).
-- [ ] If the build output is missing or unclear, the CLI says which file it looked for and exits with a usage error (R1).
-- [ ] The jig accepts one format only and checks every length and SHA-256 (R1).
-- [ ] The same build uploaded twice returns the same ID, and is stored once (R2).
-- [ ] An archive with absolute paths, `..`, links or extra files is refused, and writes nothing outside its folder (N10).
-- [ ] Uploads above the limit, default 64 MB, are refused while reading, not after (N10).
-- [ ] Old bundles are deleted oldest first above the disk limit, never one in use (N7).
-- [ ] `firmware/testfw` builds for the D1 Mini, prints its banner and lists its commands.
+- [x] The CLI recognises each project type and builds a bundle from its real output, with no built-in offsets (R1).
+- [x] If the build output is missing or unclear, the CLI says which file it looked for and exits with a usage error (R1).
+- [x] The jig accepts one format only and checks every length and SHA-256 (R1).
+- [x] The same build uploaded twice returns the same ID, and is stored once (R2).
+- [x] An archive with absolute paths, `..`, links or extra files is refused, and writes nothing outside its folder (N10).
+- [x] Uploads above the limit, default 64 MB, are refused while reading, not after (N10).
+- [x] Old bundles are deleted oldest first above the disk limit, never one in use (N7).
+- [x] `firmware/testfw` builds for the D1 Mini, prints its banner and lists its commands.
 
 ## Proof
 
