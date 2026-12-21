@@ -1,0 +1,30 @@
+# AI-native SDLC configuration. Flat keys on purpose: shell scripts read them with awk.
+sdlc_version: 1
+project: electro-bench
+default_branch: main
+
+# Code host and the CLI used to open merge requests: glab | gh | tea | none
+code_host: github          # gitlab | github | gitea | none
+mr_cli: gh
+
+# CI that runs the AI steps: gitlab-ci | github-actions | gitea-actions | other | none
+ci: none
+ci_agent: claude            # claude | opencode
+ci_jobs: none              # comma list from: review, spec, evals, incident
+eval_threshold: 0.8
+review_effort: medium            # low | medium | high: depth of the Code axis in sdlc-review
+
+# Where CI installs the sdlc-* skills from (sdlc/bin/install-harness)
+harness_url: git@gitlab.identitylabs.mx:ai/ai-sdlc.git
+harness_ref: master
+
+# Who merges each stage MR. Merge = acceptance.
+gate_intent: jescarri
+gate_spec: jescarri
+gate_plan: jescarri
+gate_build: jescarri
+gate_release: jescarri
+gate_high_risk: jescarri  # extra approver on spec and plan MRs when Risk: high
+
+# One command that exits non-zero on any failure (tests, types, lint). Agents run it before every MR.
+check_command: make check

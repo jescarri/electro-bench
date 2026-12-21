@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# sdlc/bin/status: derive where every work item stands from git.
+# A stage artifact present on the default branch is "accepted" (merged = accepted).
+# Present only on a branch is "draft". Present only in the working tree is "wip".
+#
+# Usage:
+#   sdlc/bin/status                 status table + next action per work item
+#   sdlc/bin/status --next          only the single recommended next action
+#   sdlc/bin/status --next-id SLUG  allocate the next work item id (NNNN-slug)
+#   sdlc/bin/status --base          print the ref treated as the default branch
+#   sdlc/bin/status --fetch ...     git fetch first (quietly), then any of the above
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "not a git repository" >&2; exit 2; }
+cd "$root"
+cfg=sdlc/config.yml
+
+if [[ ! -f $cfg ]]; then
+  echo "NOT BOOTSTRAPPED: sdlc/config.yml missing. Next: /sdlc (bootstrap)"
+  exit 3
+fi
+
+cfg_get() {
+  awk -v k="$1" '
+    index($0, k ":") == 1 {
+      v = substr($0, length(k) + 2)
+      sub(/[ \t]+#.*$/, "", v); gsub(/^[ \t"]+|[ \t"]+$/, "", v)
+      print v; exit
+    }' "$cfg"
+}
+
+default_branch=$(cfg_get default_branch); default_branch=${default_branch:-main}
+mr_cli=$(cfg_get mr_cli); mr_cli=${mr_cli:-none}
+
+if [[ ${1:-} == --fetch ]]; then
+  git fetch --quiet --prune 2>/dev/null || true
+  shift
+fi
+
+base=""
+if [[ $mr_cli != none ]] && git rev-parse -q --verify "refs/remotes/origin/$default_branch" >/dev/null; then
+  base="origin/$default_branch"
+elif git rev-parse -q --verify "refs/heads/$default_branch" >/dev/null; then
+  base="$default_branch"
+elif git rev-parse -q --verify "refs/remotes/origin/$default_branch" >/dev/null; then
+  base="origin/$default_branch"
+fi
+
+if [[ ${1:-} == --base ]]; then echo "${base:-}"; exit 0; fi
+
+on_ref() { [[ -n $1 ]] && git cat-file -e "$1:$2" 2>/dev/null; }
+
+# field KEY: read stdin, print the lowercased value of the first "KEY: value" line (markdown bold ignored).
+field() {
+  awk -v k="$1" '{
+    line = $0; gsub(/\*/, "", line)
+    if (tolower(line) ~ ("^" k ":")) { sub(/^[^:]*:[ \t]*/, "", line); print tolower(line); exit }
+  }'
+}
+
+# sdlc/* branches, local and origin, short names without "origin/", deduplicated.
+mapfile -t branches < <(
+  git for-each-ref --format='%(refname:short)' refs/heads/sdlc/ refs/remotes/origin/sdlc/ 2>/dev/null |
+    awk '{ sub(/^origin\//, ""); if (!seen[$0]++) print }'
+)
+branch_ref() { # prefer local ref, else origin
+  if git rev-parse -q --verify "refs/heads/$1" >/dev/null; then echo "$1"; else echo "origin/$1"; fi
+}
+
+# All known work item ids.
+collect_ids() {
+  if [[ -n $base ]]; then
+    git ls-tree -d --name-only "$base" sdlc/work/ 2>/dev/null | awk -F/ '{print $3}'
+  fi
+  local b
+  for b in "${branches[@]}"; do
+    [[ $b =~ ^sdlc/([0-9]{4}-[^/]+)/ ]] && echo "${BASH_REMATCH[1]}"
+  done
+  local d
+  for d in sdlc/work/[0-9][0-9][0-9][0-9]-*/; do
+    [[ -d $d ]] && { d=${d%/}; echo "${d##*/}"; }
+  done
+  return 0
+}
+mapfile -t ids < <(collect_ids | awk 'NF && !seen[$0]++' | sort)
+
+if [[ ${1:-} == --next-id ]]; then
+  slug=${2:?usage: --next-id SLUG}
+  max=0
+  for id in "${ids[@]}"; do n=$((10#${id%%-*})); (( n > max )) && max=$n; done
+  printf '%04d-%s\n' $((max + 1)) "$slug"
+  exit 0
+fi
+
+# state ID ARTIFACT -> accepted | draft:<branch> | wip | -
+state() {
+  local id=$1 path="sdlc/work/$1/$2" b
+  if on_ref "$base" "$path"; then echo accepted; return; fi
+  for b in "${branches[@]}"; do
+    [[ $b == sdlc/$id/* ]] || continue
+    if on_ref "$(branch_ref "$b")" "$path"; then echo "draft:$b"; return; fi
+  done
+  [[ -f $path ]] && { echo wip; return; }
+  echo -
+}
+
+gate() { local g; g=$(cfg_get "gate_$1"); echo "${g:-owner}"; }
+
+short() { case $1 in accepted) echo accepted ;; draft:*) echo draft ;; *) echo "$1" ;; esac; }
+
+# next_for ID -> prints the next action for one work item
+next_for() {
+  local id=$1 s
+  for stage in intent spec plan; do
+    s=$(state "$id" "$stage.md")
+    case $s in
+      accepted) continue ;;
+      draft:*) echo "merge MR ${s#draft:} (gate: $(gate "$stage"))"; return ;;
+      wip) echo "commit $stage.md on sdlc/$id/$stage, then open its MR"; return ;;
+      -)
+        case $stage in
+          intent) echo "/sdlc-intent (intent.md missing)" ;;
+          *) echo "/sdlc-$stage $id" ;;
+        esac
+        return ;;
+    esac
+  done
+
+  # Plan accepted: walk tickets on base.
+  local files f num status blocked ready=() inprog=() todo=0 done_list=" "
+  mapfile -t files < <(git ls-tree --name-only "$base" "sdlc/work/$id/tickets/" 2>/dev/null | sort)
+  for f in "${files[@]}"; do
+    status=$(git show "$base:$f" | field status)
+    num=${f##*/}; num=${num%%-*}
+    [[ $status == done* ]] && done_list+="$num "
+  done
+  for f in "${files[@]}"; do
+    num=${f##*/}; num=${num%%-*}
+    [[ $done_list == *" $num "* ]] && continue
+    todo=$((todo + 1))
+    local b in_progress=""
+    for b in "${branches[@]}"; do [[ $b == "sdlc/$id/build-$num" ]] && in_progress=$b; done
+    if [[ -n $in_progress ]]; then inprog+=("$num"); continue; fi
+    blocked=$(git show "$base:$f" | field "blocked by")
+    local ok=1 dep
+    for dep in $(echo "$blocked" | awk '{ while (match($0, /[0-9][0-9]/)) { print substr($0, RSTART, 2); $0 = substr($0, RSTART + 2) } }'); do
+      [[ $done_list == *" $dep "* ]] || ok=0
+    done
+    (( ok )) && ready+=("$num")
+  done
+
+  if (( ${#files[@]} == 0 )); then echo "plan accepted but no tickets on $base: re-run /sdlc-plan $id"; return; fi
+  if (( todo > 0 )); then
+    local msg=""
+    (( ${#inprog[@]} )) && msg="finish/merge build MR(s): ${inprog[*]/#/build-}"
+    if (( ${#ready[@]} )); then
+      [[ -n $msg ]] && msg+="; or "
+      msg+="/sdlc-build $id ${ready[0]}"
+      (( ${#ready[@]} > 1 )) && msg+=" (also ready: ${ready[*]:1})"
+    fi
+    [[ -z $msg ]] && msg="blocked: no ticket is ready, check 'Blocked by' lines"
+    echo "$msg"; return
+  fi
+
+  s=$(state "$id" release.md)
+  case $s in
+    accepted) echo "done" ;;
+    draft:*) echo "merge MR ${s#draft:} (gate: $(gate release))" ;;
+    wip) echo "commit release.md on sdlc/$id/release, then open its MR" ;;
+    -) echo "/sdlc-release $id" ;;
+  esac
+}
+
+ticket_summary() {
+  local id=$1 total done_n
+  total=$(git ls-tree --name-only "$base" "sdlc/work/$id/tickets/" 2>/dev/null | awk 'END{print NR}')
+  (( total == 0 )) && { echo -; return; }
+  done_n=0
+  local f
+  while read -r f; do
+    [[ $(git show "$base:$f" | field status) == done* ]] && done_n=$((done_n + 1))
+  done < <(git ls-tree --name-only "$base" "sdlc/work/$id/tickets/")
+  echo "$done_n/$total"
+}
+
+if [[ ${1:-} == --next ]]; then
+  for id in "${ids[@]}"; do
+    n=$(next_for "$id")
+    [[ $n == "done" ]] && continue
+    echo "$id: $n"; exit 0
+  done
+  echo "no open work items. Next: /sdlc-intent <idea>"
+  exit 0
+fi
+
+echo "SDLC status  (base: ${base:-<no default branch yet>})"
+echo
+if (( ${#ids[@]} == 0 )); then
+  echo "No work items yet."
+else
+  printf '%-28s %-9s %-9s %-9s %-8s %-9s %s\n' ID INTENT SPEC PLAN TICKETS RELEASE NEXT
+  for id in "${ids[@]}"; do
+    printf '%-28s %-9s %-9s %-9s %-8s %-9s %s\n' "$id" \
+      "$(short "$(state "$id" intent.md)")" "$(short "$(state "$id" spec.md)")" \
+      "$(short "$(state "$id" plan.md)")" "$(ticket_summary "$id")" \
+      "$(short "$(state "$id" release.md)")" "$(next_for "$id")"
+  done
+fi
+
+inbox=()
+for f in sdlc/inbox/*.md; do [[ -f $f && ${f##*/} != README.md ]] && inbox+=("$f"); done
+if (( ${#inbox[@]} )); then
+  echo
+  echo "Inbox (raw, not yet intents): promote with /sdlc-intent <file>"
+  printf '  %s\n' "${inbox[@]}"
+fi

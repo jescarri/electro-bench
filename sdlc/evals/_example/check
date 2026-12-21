@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Exit 0 when the agent's change is acceptable. Replace with a real check for your project.
+set -euo pipefail
+echo "replace sdlc/evals/_example/check with a real check" >&2
+exit 1

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# sdlc/bin/install-harness: put the sdlc-* skills where both agent CLIs find them (.claude/skills).
+# Used by CI jobs, which have no global plugin install. Pinned by harness_url/harness_ref
+# in sdlc/config.yml (override with SDLC_HARNESS_URL / SDLC_HARNESS_REF).
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+cfg_get() { awk -v k="$1" 'index($0, k ":") == 1 { v = substr($0, length(k) + 2); sub(/[ \t]+#.*$/, "", v); gsub(/^[ \t"]+|[ \t"]+$/, "", v); print v; exit }' sdlc/config.yml; }
+
+url=${SDLC_HARNESS_URL:-$(cfg_get harness_url)}
+ref=${SDLC_HARNESS_REF:-$(cfg_get harness_ref)}
+: "${url:?set harness_url in sdlc/config.yml}"
+ref=${ref:-master}
+
+# Private harness over SSH (git@host:group/repo.git): CI runners have no SSH key, so in GitLab CI
+# clone over HTTPS with the job token (the harness project must allowlist this project's job token).
+if [[ -n ${CI_JOB_TOKEN:-} && $url =~ ^git@([^:]+):(.+)$ ]]; then
+  url="https://gitlab-ci-token:${CI_JOB_TOKEN}@${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git clone --quiet --depth 1 --branch "$ref" "$url" "$tmp/harness"
+mkdir -p .claude/skills
+for dir in "$tmp"/harness/skills/*/; do
+  name=$(basename "$dir")
+  rm -rf ".claude/skills/$name"
+  cp -R "$dir" ".claude/skills/$name"
+done
+mkdir -p .claude/agents
+cp "$tmp"/harness/agents/*.md .claude/agents/
+echo "installed sdlc skills and agents from ${url#*@}@$ref into .claude/"

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# sdlc/bin/agent: run one SDLC task non-interactively with the configured agent CLI.
+# CI-system neutral: every CI template calls this script, so Jenkins, Woodpecker or a cron
+# job can do the same.
+#
+# Usage:
+#   sdlc/bin/agent review <mr-number>     advisory review of a merge request (posts a note)
+#   sdlc/bin/agent spec <work-item-id>    draft spec.md from a merged intent.md (opens an MR)
+#   sdlc/bin/agent incident <file>        diagnose an alert, write intent.md (opens an MR)
+#   sdlc/bin/agent eval <eval-dir>        run one eval prompt in the current directory
+#
+# Environment:
+#   SDLC_AGENT          claude | opencode   (default: ci_agent in sdlc/config.yml)
+#   SDLC_SKILLS_DIR     where the sdlc-* skills live (default: .claude/skills)
+#   SDLC_MODEL          optional model override
+#   SDLC_ALLOWED_TOOLS  claude only: tool allowlist (default below)
+#   ANTHROPIC_API_KEY   or whatever credentials your agent CLI needs
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+cfg_get() { awk -v k="$1" 'index($0, k ":") == 1 { v = substr($0, length(k) + 2); sub(/[ \t]+#.*$/, "", v); gsub(/^[ \t"]+|[ \t"]+$/, "", v); print v; exit }' sdlc/config.yml; }
+
+agent=${SDLC_AGENT:-$(cfg_get ci_agent)}; agent=${agent:-claude}
+skills=${SDLC_SKILLS_DIR:-.claude/skills}
+task=${1:?usage: sdlc/bin/agent <review|spec|incident|eval> <arg>}
+arg=${2:?missing argument}
+
+ci_preamble="You are running non-interactively in CI. No human will answer questions: where a skill says to ask, follow its CI mode instead. Never push to the default branch. Configuration: sdlc/config.yml. Process: sdlc/PROCESS.md."
+
+case $task in
+  review)   prompt="$ci_preamble Read $skills/sdlc-review/SKILL.md and follow its CI mode for merge request $arg." ;;
+  spec)     prompt="$ci_preamble Read $skills/sdlc-spec/SKILL.md and follow its CI mode for work item $arg." ;;
+  incident) prompt="$ci_preamble Read $skills/sdlc-incident/SKILL.md and follow its CI mode. The alert is in the file $arg." ;;
+  eval)     prompt="$(<"$arg/prompt.md")"$'\n\n'"Work in the current directory. Commit nothing, push nothing." ;;
+  *) echo "unknown task: $task" >&2; exit 2 ;;
+esac
+
+case $agent in
+  claude)
+    tools=${SDLC_ALLOWED_TOOLS:-"Read Write Edit Glob Grep Task Skill Bash(git:*) Bash(glab:*) Bash(gh:*) Bash(tea:*) Bash(sdlc/bin/*) Bash(make:*)"}
+    args=(-p "$prompt" --permission-mode acceptEdits)
+    read -r -a tool_list <<<"$tools"
+    args+=(--allowedTools "${tool_list[@]}")
+    [[ -n ${SDLC_MODEL:-} ]] && args+=(--model "$SDLC_MODEL")
+    exec claude "${args[@]}"
+    ;;
+  opencode)
+    # Grant CI permissions in opencode.json (permission block); opencode run has no per-call allowlist here.
+    args=(run "$prompt")
+    [[ -n ${SDLC_MODEL:-} ]] && args+=(--model "$SDLC_MODEL")
+    exec opencode "${args[@]}"
+    ;;
+  *) echo "unknown agent: $agent (expected claude or opencode)" >&2; exit 2 ;;
+esac
