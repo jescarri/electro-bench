@@ -93,7 +93,8 @@ func TestFlashAnd1MBWithin60Seconds(t *testing.T) {
 	j := hold(t)
 	data := make([]byte, 1<<20) // random, so that compression does not help
 	_, _ = rand.Read(data)
-	id := upload(t, j, bundle.Source{Offset: 1 << 20, Data: data})
+	// At 2 MB, past the test firmware, which passed 1 MB with its WiFi, WebSocket and MQTT code; both boards have 4 MB.
+	id := upload(t, j, bundle.Source{Offset: 2 << 20, Data: data})
 	done := flashed(t, j, startFlash(t, j, id, ""))
 	t.Logf("test firmware and 1 MB of random data: %.1f s", done.Result.Seconds)
 	if done.Result.Seconds > 60 {
