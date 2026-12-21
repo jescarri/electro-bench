@@ -41,19 +41,22 @@ func mosquitto(t *testing.T) string {
 
 // confined fails with a clear message where AppArmor keeps mosquitto from reading its configuration in a test folder,
 // as Ubuntu's profile does.
-func confined(t *testing.T) {
+func confined(t *testing.T, program string) {
 	t.Helper()
+	if real, err := filepath.EvalSymlinks(program); err != nil || real != "/usr/sbin/mosquitto" { // the profile attaches to that path only
+		return
+	}
 	if on, _ := os.ReadFile("/sys/module/apparmor/parameters/enabled"); !strings.HasPrefix(string(on), "Y") {
 		return
 	}
 	if _, err := os.Stat("/etc/apparmor.d/mosquitto"); err != nil {
 		return
 	}
-	if local, _ := os.ReadFile("/etc/apparmor.d/local/mosquitto"); strings.Contains(string(local), "/tmp/") {
+	if local, _ := os.ReadFile("/etc/apparmor.d/local/mosquitto"); strings.Contains(string(local), "/tmp/jig-mqtt-") {
 		return
 	}
 	t.Fatal("AppArmor's mosquitto profile keeps it from reading a configuration in a test folder. Allow that once:\n" +
-		"  echo 'owner /tmp/** r,' | sudo tee /etc/apparmor.d/local/mosquitto && sudo apparmor_parser -r /etc/apparmor.d/mosquitto\n" +
+		"  echo 'owner /tmp/jig-mqtt-*/** r,' | sudo tee /etc/apparmor.d/local/mosquitto && sudo apparmor_parser -r /etc/apparmor.d/mosquitto\n" +
 		"(see docs/installed-software.md)")
 }
 
@@ -149,11 +152,17 @@ type bench struct {
 // startBench runs the service with the broker driver and a fake access point, and takes the jig.
 func startBench(t *testing.T) *bench {
 	t.Helper()
-	dir := t.TempDir()
+	// In a folder of its own name, which the AppArmor rule names (see confined).
+	dir, err := os.MkdirTemp("", "jig-mqtt-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	bp, ap := freePort(t), freePort(t)
 	log := &logBuffer{}
-	confined(t)
-	opts := mqtt.Options{Mosquitto: mosquitto(t), Dir: filepath.Join(dir, "mqtt"), BoardPort: bp, AgentListen: fmt.Sprintf("127.0.0.1:%d", ap),
+	program := mosquitto(t)
+	confined(t, program)
+	opts := mqtt.Options{Mosquitto: program, Dir: filepath.Join(dir, "mqtt"), BoardPort: bp, AgentListen: fmt.Sprintf("127.0.0.1:%d", ap),
 		InternalPort: freePort(t), Log: slog.New(slog.NewTextHandler(log, nil))}
 	j := jigtest.Start(t, core.Options{Log: opts.Log}, &accessPoint{}, mqtt.New(opts))
 	return &bench{Jig: j.Take(), dir: opts.Dir, board: fmt.Sprintf("127.0.0.1:%d", bp), agent: fmt.Sprintf("127.0.0.1:%d", ap), log: log}

@@ -18,9 +18,9 @@ Everything this project installed on the development machine and the Pi, and how
 | Chrome Headless Shell | 161.0.8219.4 (Playwright build 1260) | `npx playwright install chromium` | As above | `~/.cache/ms-playwright/` (also Playwright's full Chromium and ffmpeg, which it downloads with it) | delete it |
 | Libraries for Chromium | libatk1.0-0t64 2.60.4, libatk-bridge2.0-0t64 2.60.4, libatspi2.0-0t64 2.60.4, libxdamage1 1.1.7, libasound2t64 1.2.15.3 | Ubuntu, `apt-get install --no-install-recommends` | Chrome Headless Shell needs them | the packages | `sudo apt-get remove` them |
 
-Ubuntu's AppArmor profile for mosquitto lets it read configuration only under `/etc/mosquitto`, so the MQTT driver's tests fail on this machine,
+Ubuntu's AppArmor profile for mosquitto lets it read configuration only under `/etc/mosquitto`, so the MQTT driver's tests fail on this machine (they keep their files in `/tmp/jig-mqtt-*`),
 with a message that says so, until this rule is added (not done yet: it needs Jesus's approval):
-`echo 'owner /tmp/** r,' | sudo tee /etc/apparmor.d/local/mosquitto && sudo apparmor_parser -r /etc/apparmor.d/mosquitto`. To undo it, delete the
+`echo 'owner /tmp/jig-mqtt-*/** r,' | sudo tee /etc/apparmor.d/local/mosquitto && sudo apparmor_parser -r /etc/apparmor.d/mosquitto`. To undo it, delete the
 file and run the second command again. The Pi has AppArmor off.
 
 Apart from those packages, no system package was installed and no system file was changed. `jig login` saves the jig's address and token in
