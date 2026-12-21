@@ -270,3 +270,11 @@ also needs the auto-reset circuit on the FTDI adapter.
   same address with another GATT database, which is what other firmware is.
 - The ESP32's BLE library (Arduino-ESP32 4.0) refuses a characteristic whose permissions do not match its properties, and says so only in
   its log; the test firmware checks for it.
+- **The reference** (ticket 13) is made from the operation list by `internal/reference`, and served three ways: `docs/reference.md` (written by
+  `make reference`, compared by a test in `make check`), `jig reference`, and `GET /v1/reference` (JSON with the markdown in `observed.markdown`).
+  `jigd reference` prints it without a bench config, for the Makefile.
+- **The eval `jig-flash-unseen`** reads the jig's run records, not the build: ESP-IDF puts the compile time in the app, so an agent's own build has
+  another bundle ID than the check could compute. The proof is a random keeper code that the app prints at boot: the check passes when a run
+  flashed a bundle, read the serial log afterwards, the boot after the flash is the lighthouse app, and the agent reports its keeper. First run
+  (a fresh agent with only the skill and the guides): PASS, run `20261221T230723-e0b874d1`, keeper `46fd2b93`, 2.6 minutes. It found that the
+  skill said the CLI waits for `board flash` (it waits only with `--wait`), and did not say whether `JIG_URL` wins over a saved login; both fixed.

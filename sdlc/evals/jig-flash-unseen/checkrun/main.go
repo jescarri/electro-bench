@@ -1,7 +1,9 @@
-// Checkrun checks the eval jig-flash-unseen from the jig's run records: a run flashed the bundle of the project's build, read the
-// serial log after the flash, and the boot printed a keeper code that the agent's report repeats.
+// Checkrun checks the eval jig-flash-unseen from the jig's run records: a run flashed a bundle, read the serial log after the flash,
+// the boot after the flash is the project's app (its name is in the log), and the keeper code it printed is in the agent's report.
+// The keeper is random at each boot, so only an agent that read the log can know it. The bundle's ID is not compared: ESP-IDF puts
+// the compile time in the app, so each build of the project has another ID.
 //
-//	checkrun <project> <agent log>
+//	checkrun <agent log>
 package main
 
 import (
@@ -19,34 +21,26 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/jescarri/electro-bench/internal/bundle"
 )
 
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "use: checkrun <project> <agent log>")
+	if len(os.Args) != 2 {
+		fmt.Fprintln(os.Stderr, "use: checkrun <agent log>")
 		os.Exit(2)
 	}
-	if err := check(os.Args[1], os.Args[2]); err != nil {
+	if err := check(os.Args[1]); err != nil {
 		fmt.Println("FAIL:", err)
 		os.Exit(1)
 	}
 	fmt.Println("PASS")
 }
 
-var keeper = regexp.MustCompile(`lighthouse: keeper ([0-9a-f]{8})`)
+var (
+	keeper = regexp.MustCompile(`lighthouse: keeper ([0-9a-f]{8})`)
+	app    = regexp.MustCompile(`Project name:\s+lighthouse`)
+)
 
-func check(project, agentLog string) error {
-	b, err := bundle.FromProject(project, bundle.Choice{})
-	if err != nil {
-		return fmt.Errorf("the project was not built: %w", err)
-	}
-	m, _, err := bundle.Pack(b.Chip, b.Flash, b.Images)
-	if err != nil {
-		return err
-	}
-	want := m.ID()
+func check(agentLog string) error {
 	var list struct {
 		Observed struct {
 			Runs []struct {
@@ -67,35 +61,41 @@ func check(project, agentLog string) error {
 	runs := list.Observed.Runs
 	for i := len(runs) - 1; i >= 0; i-- {
 		r := runs[i]
-		if r.Ended == nil || !slices.Contains(r.Bundles, want) {
+		if r.Ended == nil || len(r.Bundles) == 0 {
 			continue
 		}
-		codes, err := flashedAndRead(r.Run, want)
+		codes, err := flashedAndRead(r.Run)
+		if errors.Is(err, errNotLighthouse) {
+			continue
+		}
 		if err != nil {
 			why = append(why, r.Run+": "+err.Error())
 			continue
 		}
 		for _, c := range codes {
 			if bytes.Contains(report, []byte(c)) {
-				fmt.Printf("run %s flashed bundle %s, read the boot log, and the agent reported keeper %s\n", r.Run, want[:12], c)
+				fmt.Printf("run %s flashed the lighthouse app, read its boot log, and the agent reported keeper %s\n", r.Run, c)
 				return nil
 			}
 		}
 		why = append(why, fmt.Sprintf("%s: the agent reported none of the keeper codes the board printed (%s)", r.Run, strings.Join(codes, ", ")))
 	}
 	if len(why) == 0 {
-		return fmt.Errorf("no ended run flashed bundle %s, the project's build", want)
+		return errors.New("no ended run flashed the lighthouse app and saw it boot")
 	}
 	return errors.New(strings.Join(why, "; "))
 }
 
-// flashedAndRead returns the keeper codes in the serial log of a run that flashed the bundle and then read the serial log.
-func flashedAndRead(run, want string) ([]string, error) {
+var errNotLighthouse = errors.New("the boot after the last flash is not the lighthouse app")
+
+// flashedAndRead returns the keeper codes the lighthouse app printed after the last successful flash of a run, if the run read the
+// serial log after that flash.
+func flashedAndRead(run string) ([]string, error) {
 	files, err := record(run)
 	if err != nil {
 		return nil, err
 	}
-	var flashedAt int64 = -1
+	var flashedAt, position int64 = -1, 0
 	read := false
 	sc := bufio.NewScanner(bytes.NewReader(files["timeline.jsonl"]))
 	sc.Buffer(nil, 1<<20)
@@ -106,35 +106,44 @@ func flashedAndRead(run, want string) ([]string, error) {
 			Data struct {
 				Operation string
 				State     string
-				Result    struct{ Bundle string }
+				Result    struct{ Position int64 }
 			}
 		}
 		if json.Unmarshal(sc.Bytes(), &e) != nil {
 			continue
 		}
 		switch {
-		case e.Type == "job_ended" && e.Data.Operation == "board.flash" && e.Data.State == "succeeded" && e.Data.Result.Bundle == want:
-			flashedAt = e.Seq
+		case e.Type == "job_ended" && e.Data.Operation == "board.flash" && e.Data.State == "succeeded":
+			flashedAt, position, read = e.Seq, e.Data.Result.Position, false
 		case e.Type == "operation" && flashedAt >= 0 && slices.Contains([]string{"serial.read", "serial.wait", "serial.follow"}, e.Data.Operation):
 			read = true
 		}
 	}
 	if flashedAt < 0 {
-		return nil, errors.New("the flash of the bundle did not succeed")
+		return nil, errNotLighthouse
 	}
 	if !read {
 		return nil, errors.New("the serial log was not read after the flash")
 	}
 	var codes []string
+	booted := false
 	for name, content := range files {
-		if strings.HasPrefix(name, "serial-") {
-			for _, m := range keeper.FindAllSubmatch(content, -1) {
-				codes = append(codes, string(m[1]))
-			}
+		if !strings.HasPrefix(name, "serial-") {
+			continue
+		}
+		if position < int64(len(content)) {
+			content = content[position:]
+		}
+		booted = booted || app.Match(content)
+		for _, m := range keeper.FindAllSubmatch(content, -1) {
+			codes = append(codes, string(m[1]))
 		}
 	}
+	if !booted {
+		return nil, errNotLighthouse
+	}
 	if len(codes) == 0 {
-		return nil, errors.New("the board printed no keeper code: the app did not boot")
+		return nil, errors.New("the lighthouse app printed no keeper code")
 	}
 	return codes, nil
 }

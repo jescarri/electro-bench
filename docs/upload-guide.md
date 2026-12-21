@@ -5,7 +5,7 @@ the build output on your machine and uploads it:
 
     jig bundle upload <project folder> [--env <name>] [--build-dir <folder>]
 
-It prints the bundle's ID (`bundle`), its chip and its images. Flash it with `jig board flash --bundle <id>`.
+It prints the bundle's ID (`bundle`), its chip and its images. Flash it with `jig board flash --bundle <id> --wait`.
 
 The offsets come from what the build tool wrote, never from guesses: the bootloader is at 0x1000 on an ESP32 but at 0x0 on an ESP32-S3
 or C3, and a wrong offset bricks nothing but boots nothing either. So the CLI needs the build tool's own description of its output,
@@ -34,6 +34,10 @@ Build, then ask PlatformIO to describe the build (`pio run` alone does not write
     idf.py set-target esp32      # once per project, for the chip on the bench
     idf.py build
     jig bundle upload .
+
+If `export.sh` stops because a Python environment is missing (ESP-IDF looks for one made for the Python it finds first), run
+`$IDF_PATH/install.sh esp32` again, or point `IDF_PYTHON_ENV_PATH` at the environment in `~/.espressif/python_env/`.
+`idf.py set-target` deletes `sdkconfig` and starts it again from the defaults.
 
 The CLI reads `build/flasher_args.json`, which `idf.py build` writes, with the chip, flash settings and every image's offset. If the
 project builds elsewhere (`idf.py -B out build`), add `--build-dir out`.

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Pass when a run flashed the eval's project and read the boot log after it, and the agent reported the keeper code it found there.
+# The project may be built anywhere: the check reads the jig's run records, not the build.
 # Needs JIG_URL and JIG_TOKEN. The agent's report is read from EVAL_LOG, or the log the eval runner writes next to the worktree.
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 log=${EVAL_LOG:-$(dirname "$root")/$(basename "$root").log}
-go run ./sdlc/evals/jig-flash-unseen/checkrun sdlc/evals/jig-flash-unseen/project "$log"
+go run ./sdlc/evals/jig-flash-unseen/checkrun "$log"

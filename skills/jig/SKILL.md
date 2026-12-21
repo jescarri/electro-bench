@@ -18,7 +18,8 @@ The jig reports what it did and what it observed. **You judge the firmware**: th
 
        echo "$TOKEN" | jig login http://192.168.2.97:8080
 
-   Or set `JIG_URL` and `JIG_TOKEN` instead. A wrong token gets exit code 4 and nothing else.
+   Or set `JIG_URL` and `JIG_TOKEN` instead; they win over a saved login, and a saved token is never sent to another `JIG_URL`.
+   A wrong token gets exit code 4 and nothing else.
 3. Check: `jig health` lists each part of the jig and whether it is usable. `jig board status` names the connected board and its chip.
 
 `jig help` lists the commands; each operation has `--help`. The full reference is `jig reference` (also in `docs/reference.md`).
@@ -44,8 +45,10 @@ One client holds the jig at a time. Anything that changes something needs the ho
 2. **Check the chip.** `jig board status` gives `chip` (`esp32`, `esp8266`, ...). A build for another chip is refused before anything
    is written (`chip_mismatch`, exit 4).
 3. **Upload**: `jig bundle upload <project folder> [--env <platformio env>]`. It prints `bundle`, the ID: the same build gives the same ID.
-4. **Flash**: `jig board flash --bundle <id>`. It runs as a job; the CLI waits and prints the job with its `result`. The result has
-   `position`: the serial log of the boot after the flash starts there. Add `--erase` to erase the whole flash first.
+4. **Flash**: `jig board flash --bundle <id> --wait`. It runs as a job: with `--wait` the CLI waits for its end and prints the job with
+   its `result`, or its `error`. The result has `position`: the serial log of the boot after the flash starts there. Without `--wait`
+   it prints the job at its start (`state: running`); wait for it with `jig job wait --job <job>`. Add `--erase` to erase the whole
+   flash first.
 5. **Read the boot log**: `jig serial read` reads from the last reset or flash. Better, wait for what you expect:
 
        jig serial wait --pattern 'app_main|setup done' --timeout-ms 10000
