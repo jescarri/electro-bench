@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jescarri/electro-bench/internal/core"
+	"github.com/jescarri/electro-bench/internal/reference"
 )
 
 const (
@@ -55,6 +56,7 @@ func New(cfg Config) http.Handler {
 	}
 	s := &server{Config: cfg, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /v1/ops", s.listOperations)
+	s.mux.HandleFunc("GET /v1/reference", s.reference)
 	s.mux.HandleFunc("POST /v1/ops/{name}", s.operate)
 	s.mux.HandleFunc("PUT /v1/bundles", s.upload)
 	s.mux.HandleFunc("GET /v1/runs/{id}/record", s.runRecord)
@@ -129,6 +131,11 @@ func client(r *http.Request) string {
 
 func (s *server) listOperations(w http.ResponseWriter, _ *http.Request) {
 	reply(w, core.Result{OK: true, Observed: map[string]any{"operations": s.Core.Operations()}})
+}
+
+// reference is the operation reference, as markdown.
+func (s *server) reference(w http.ResponseWriter, _ *http.Request) {
+	reply(w, core.Result{OK: true, Observed: map[string]any{"markdown": reference.Markdown(s.Core.Operations())}})
 }
 
 func (s *server) operate(w http.ResponseWriter, r *http.Request) {

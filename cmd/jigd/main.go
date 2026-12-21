@@ -23,6 +23,7 @@ import (
 	"github.com/jescarri/electro-bench/internal/drivers"
 	"github.com/jescarri/electro-bench/internal/httpapi"
 	"github.com/jescarri/electro-bench/internal/listen"
+	"github.com/jescarri/electro-bench/internal/reference"
 )
 
 // version is set by the Makefile.
@@ -34,6 +35,7 @@ const usage = `jigd: the jig's service
   jigd token create <name>    create a token and show it once
   jigd token list             list the tokens' names
   jigd token revoke <name>    revoke a token at once
+  jigd reference              print the operation reference (docs/reference.md)
 
 `
 
@@ -113,6 +115,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	case len(args) == 3 && args[0] == "token" && args[1] == "revoke":
 		return tokens.Revoke(args[2])
+	case len(args) == 1 && args[0] == "reference":
+		c, err := core.New(core.Options{}, drivers.All(drivers.Config{Bench: &benchconfig.Config{}})...)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(out, reference.Markdown(c.Operations()))
+		return err
 	case len(args) == 2 && args[0] == "token" && args[1] == "list":
 		list, err := tokens.List()
 		if err != nil {

@@ -7,8 +7,12 @@ An ESP32 AI harness for autonomous hardware development, bridging the physical w
 - Check everything: `make check` (must pass before any MR)
 - Build the CLI for this machine and the service for the Pi: `make build` (output in `bin/`)
 - Put the service on the Pi and start it: `make deploy`
-- Build the test firmware for both boards: `cd firmware/testfw && pio run && pio run -t idedata`
-- Tests on the real Pi and board: `make check-pi`. They reset and flash the board, so one person or agent at a time.
+- Build the test firmware for both boards: `cd firmware/testfw && pio run && pio run -t idedata`. Building one environment again
+  deletes its `idedata.json`: run `-t idedata` for it again, or `make check-pi` stops.
+- Tests on the real Pi and board: `make check-pi`, or some of them: `deploy/check-pi.sh <pi> -test.run Bluetooth`. They reset and flash
+  the board, so one person or agent at a time. A browser through the web proxy: `make check-browser`.
+- After changing an operation: `make reference` writes `docs/reference.md` again; `make check` fails until it matches.
+- Driving the jig by hand, as an agent does: `skills/jig/SKILL.md`. Bench tasks (tokens, bench config, freeing the jig): `docs/bench-guide.md`.
 
 ## Conventions
 
@@ -17,8 +21,11 @@ An ESP32 AI harness for autonomous hardware development, bridging the physical w
 - A driver implements `core.Driver`, is added to `internal/drivers/drivers.go`, and reports what it sees with `Core.Event`.
   `internal/drivers/sample` is the example.
 - Operations that change something take the `core.Hold` option. Work that takes longer than a request is a `core.JobOp`.
+- A driver that needs another's work asks for a capability (`core.Capability[core.AccessPoint]`), offered with `Core.Offer` in `Start`,
+  never for the driver itself.
 - Outside programs run through `internal/proc`, never through a shell.
-- Tests go through the HTTP API or the CLI with fake drivers, not into the core.
+- Tests go through the HTTP API or the CLI with fake drivers, not into the core (`internal/jigtest`). A driver's outside world is faked at
+  its edge: the test binary as hostapd or dnsmasq, a real mosquitto, a fake BlueZ on a private `dbus-daemon` (`internal/drivers/ble/fakebluez`).
 - Mark secret input fields with `jig:"secret"`; they are then kept out of logs and run records.
 - Everything installed on a machine goes into `docs/installed-software.md`.
 
@@ -40,5 +47,9 @@ This repo follows the AI-native SDLC in `sdlc/PROCESS.md`: one artifact and one 
 - Opening a serial port that is already open raises DTR and RTS, also for a program that only wants to look.
 - Do not close the serial port while the board prints: its CP2102 replays the last packet when the port opens again (`probe` in
   `internal/drivers/board/port.go`).
+- BlueZ is called with `dbus.FlagNoAutoStart`: otherwise a call starts a stopped bluetoothd, and the jig reports the wrong fault.
+- The ESP32's BLE library (Arduino-ESP32 4.0) drops a characteristic whose permissions do not match its properties, with no error; and
+  `setValue` on a `const char*` stores the pointer. Wrap text in `String`.
+- The test machine needs `mosquitto` and `dbus-daemon`, and on Ubuntu an AppArmor rule for mosquitto: see `docs/installed-software.md`.
 
 <!-- /sdlc-retro adds a line here when an agent makes the same mistake twice. Keep this file under a page. -->

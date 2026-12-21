@@ -1,5 +1,5 @@
 # `make check` is the check_command in sdlc/config.yml: it must fail on any problem.
-.PHONY: check check-scripts lint test build deploy check-pi check-browser
+.PHONY: check check-scripts lint test build deploy check-pi check-browser reference
 
 PI      ?= jescarri@192.168.2.97
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
@@ -21,6 +21,10 @@ lint:
 
 test:
 	go test -race ./...
+
+# The operation reference, from the operations of this build. make check fails when docs/reference.md is out of date.
+reference:
+	go run ./cmd/jigd reference >docs/reference.md
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/jig ./cmd/jig

@@ -53,6 +53,7 @@ func (c *CLI) own() map[string]command {
 			"Upload the build output of a PlatformIO, ESP-IDF or Arduino project and print its bundle ID.", c.upload},
 		"run record": {"jig run record <run> [-o file]", "Download the record of an ended run as a .tar.gz.", c.record},
 		"ops":        {"jig ops", "Print every operation with its input and output schemas.", c.ops},
+		"reference":  {"jig reference", "Print the operation reference, as markdown: what each operation does, its input and its output.", c.reference},
 	}
 }
 
@@ -479,6 +480,34 @@ func (c *CLI) ops(ctx context.Context, args []string) error {
 		return err
 	}
 	return c.client.get(ctx, "/v1/ops", func(line []byte) { _, _ = c.Stdout.Write(line) })
+}
+
+// reference prints the jig's operation reference as markdown, not JSON: it is for reading.
+func (c *CLI) reference(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return usagef("jig reference takes no arguments")
+	}
+	if err := c.connect(); err != nil {
+		return err
+	}
+	var text string
+	err := c.client.get(ctx, "/v1/reference", func(line []byte) {
+		var a struct {
+			Observed struct{ Markdown string }
+		}
+		if json.Unmarshal(line, &a) == nil {
+			text = a.Observed.Markdown
+		}
+	})
+	if err != nil {
+		var f *failure
+		if errors.As(err, &f) && f.printed {
+			f.printed = false // nothing was printed: the answer was taken apart
+		}
+		return err
+	}
+	_, err = io.WriteString(c.Stdout, text)
+	return err
 }
 
 // settings are what jig login saves.

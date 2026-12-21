@@ -347,7 +347,7 @@ func (d *Driver) stopDevice(why string) {
 }
 
 type deviceStartIn struct {
-	Profile Profile `json:"profile"`
+	Profile Profile `json:"profile" jsonschema:"the device to become. With the CLI, keep it in a JSON file: --profile @profile.json"`
 }
 
 type deviceStartOut struct {
