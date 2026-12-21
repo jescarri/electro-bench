@@ -241,6 +241,11 @@ func next(tr *tar.Reader) (*tar.Header, error) {
 	if h.Typeflag != tar.TypeReg {
 		return nil, invalid("%q is not a plain file", h.Name)
 	}
+	for k := range h.PAXRecords {
+		if strings.HasPrefix(k, "GNU.sparse.") { // a few bytes would become a file of any size
+			return nil, invalid("%q is a sparse file", h.Name)
+		}
+	}
 	return h, nil
 }
 

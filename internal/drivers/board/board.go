@@ -2,9 +2,12 @@
 package board
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"regexp"
+	"regexp/syntax"
+	"slices"
 	"time"
 
 	"github.com/jescarri/electro-bench/internal/benchconfig"
@@ -106,12 +109,12 @@ func (d *Driver) Health(context.Context) core.Health {
 	if len(d.opts.Boards) == 0 {
 		return core.Health{Reason: "The bench config lists no boards."}
 	}
-	b, why := d.conn.state("")
+	d.conn.mu.Lock()
+	defer d.conn.mu.Unlock()
+	b, why := d.conn.checked("")
 	if why != nil {
 		return core.Health{Reason: why.Reason}
 	}
-	d.conn.mu.Lock()
-	defer d.conn.mu.Unlock()
 	limited := ""
 	if err := d.haveEsptool(); err != nil {
 		limited = err.Reason
@@ -161,7 +164,7 @@ type followIn struct {
 }
 
 type waitIn struct {
-	Pattern   string `json:"pattern" jsonschema:"regular expression (Go syntax); ^ and $ match at line ends"`
+	Pattern   string `json:"pattern" jsonschema:"regular expression (Go syntax); ^ and $ match at line ends. End it with $ to get a whole line: without it, a match can end where the output so far ends"`
 	From      *int64 `json:"from,omitempty" jsonschema:"position to start at, such as the one board.reset or serial.write returned; default the last reset or flash or else the start of the run"`
 	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"give up after this time, up to 600000; default 10000"`
 }
@@ -213,12 +216,12 @@ func (d *Driver) Operations() []core.Operation {
 }
 
 func (d *Driver) status(_ context.Context, _ *core.Call, in boardIn) (statusOut, error) {
-	b, why := d.conn.state(in.Board)
+	d.conn.mu.Lock()
+	defer d.conn.mu.Unlock()
+	b, why := d.conn.checked(in.Board)
 	if why != nil {
 		return statusOut{}, why
 	}
-	d.conn.mu.Lock()
-	defer d.conn.mu.Unlock()
 	out := statusOut{Board: b.ID, Chip: b.Chip, Position: d.log.position()}
 	out.Baud = b.Baud
 	if d.conn.baud != 0 {
@@ -352,6 +355,7 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 	if err != nil {
 		return waitOut{}, err
 	}
+	lineEnds := looksAhead(in.Pattern)
 	began := time.Now()
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
@@ -367,7 +371,14 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 			return waitOut{}, err
 		}
 		window = append(window, buf[:n]...)
-		if m := re.FindSubmatchIndex(window); m != nil && (m[1] > 0 || len(window) > 0) {
+		select { // also when the board never stops printing
+		case <-ctx.Done():
+			return waitOut{}, ctx.Err()
+		case <-timer.C:
+			timeUp = true
+		default:
+		}
+		if m := find(re, window, lineEnds && !timeUp); m != nil {
 			out := waitOut{Matched: true, Match: string(window[m[0]:m[1]]), Position: start + int64(m[0]),
 				Next: start + int64(m[1]), WaitedMS: time.Since(began).Milliseconds()}
 			for i := 2; i < len(m); i += 2 {
@@ -379,8 +390,11 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 			}
 			return out, nil
 		}
-		if n > 0 {
+		if n > 0 && !timeUp {
 			if extra := len(window) - waitWindow; extra > 0 {
+				if i := bytes.IndexByte(window[extra:], '\n'); i >= 0 && i < waitWindow/8 {
+					extra += i + 1 // start with a whole line, for ^
+				}
 				window = append([]byte(nil), window[extra:]...)
 				start += int64(extra)
 			}
@@ -403,6 +417,58 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 			timeUp = true // look once more, then report
 		}
 	}
+}
+
+// looksAhead says whether a pattern can depend on what comes after its match, as with $ or \b.
+func looksAhead(pattern string) bool {
+	tree, err := syntax.Parse("(?m)"+pattern, syntax.Perl)
+	if err != nil {
+		return false
+	}
+	var look func(*syntax.Regexp) bool
+	look = func(r *syntax.Regexp) bool {
+		switch r.Op {
+		case syntax.OpEndLine, syntax.OpEndText, syntax.OpWordBoundary, syntax.OpNoWordBoundary:
+			return true
+		}
+		return slices.ContainsFunc(r.Sub, look)
+	}
+	return look(tree)
+}
+
+// find returns the first match, as FindSubmatchIndex does. Boards end their lines with \r\n, but $ only knows \n, so
+// it searches without those \r first, and then in the bytes as they are. If more is set, the text goes on: a
+// match that reaches its end is not taken yet, because the next bytes may change it.
+func find(re *regexp.Regexp, window []byte, more bool) []int {
+	if len(window) == 0 {
+		return nil
+	}
+	clean := bytes.ReplaceAll(window, []byte("\r\n"), []byte("\n"))
+	if m := re.FindSubmatchIndex(clean); m != nil {
+		if more && m[1] == len(clean) {
+			return nil
+		}
+		at := make([]int, 0, len(clean)+1) // where each byte of clean is in window
+		for i := range window {
+			if window[i] == '\n' && i > 0 && window[i-1] == '\r' {
+				at[len(at)-1] = i - 1
+				continue
+			}
+			at = append(at, i)
+		}
+		at = append(at, len(window))
+		for i := range m {
+			if m[i] >= 0 {
+				m[i] = at[m[i]]
+			}
+		}
+		return m
+	}
+	m := re.FindSubmatchIndex(window)
+	if m != nil && more && m[1] == len(window) {
+		return nil
+	}
+	return m
 }
 
 func (d *Driver) write(_ context.Context, _ *core.Call, in writeIn) (writeOut, error) {

@@ -28,6 +28,7 @@ func TestMistakesInTheConfigAreNamed(t *testing.T) {
 		{"boards:\n" + strings.Replace(board, "chip", "chjp", 1), "chjp"},
 		{"boards:\n" + strings.Replace(board, "'10c4'", "'10c'", 1), "4 hex digits"},
 		{"boards:\n" + strings.Replace(board, "}}", "}, gpio: {x: {pin: 40, direction: input, active: low}}}", 1), "pin 40"},
+		{"boards:\n" + strings.Replace(board, "}}", "}, gpio: {x: {direction: input, active: low}}}", 1), "pin is missing"},
 		{"boards:\n" + strings.Replace(board, "}}", "}, gpio: {x: {pin: 4, direction: output, active: low}}}", 1), "drive"},
 		{"boards:\n" + strings.Replace(board, "}}", "}, gpio: {x: {pin: 4, direction: input, active: low}, y: {pin: 4, direction: input, active: low}}}", 1), "same pin 4"},
 	} {

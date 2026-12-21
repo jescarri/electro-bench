@@ -40,7 +40,7 @@ type USB struct {
 
 // Line is a Pi pin wired to the board.
 type Line struct {
-	Pin       int    `yaml:"pin"` // BCM number
+	Pin       *int   `yaml:"pin"` // BCM number
 	Direction string `yaml:"direction"`
 	Drive     string `yaml:"drive"`
 	Pull      string `yaml:"pull"`
@@ -128,17 +128,20 @@ func (b *Board) check() error {
 		if err := l.check(); err != nil {
 			return fmt.Errorf("gpio line %s: %w", n, err)
 		}
-		if other, taken := pins[l.Pin]; taken {
-			return fmt.Errorf("gpio lines %s and %s use the same pin %d", min(n, other), max(n, other), l.Pin)
+		if other, taken := pins[*l.Pin]; taken {
+			return fmt.Errorf("gpio lines %s and %s use the same pin %d", min(n, other), max(n, other), *l.Pin)
 		}
-		pins[l.Pin] = n
+		pins[*l.Pin] = n
 	}
 	return nil
 }
 
 func (l Line) check() error {
-	if l.Pin < 0 || l.Pin > 27 {
-		return fmt.Errorf("pin %d is not a BCM number from 0 to 27", l.Pin)
+	if l.Pin == nil {
+		return errors.New("pin is missing")
+	}
+	if *l.Pin < 0 || *l.Pin > 27 {
+		return fmt.Errorf("pin %d is not a BCM number from 0 to 27", *l.Pin)
 	}
 	one := func(field, value string, allowed ...string) error {
 		if !slices.Contains(allowed, value) {

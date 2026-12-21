@@ -234,8 +234,19 @@ func (c *Core) startJob(op *Operation, runID string, secrets []string, work func
 		info := j.info
 		j.mu.Unlock()
 		c.log.Info("job ended", "job", id, "operation", op.Name, "state", info.State)
-		if err := c.store.saveJob(info); err != nil {
-			c.log.Error("a job's result is not saved", "job", id, "error", err)
+		err = c.store.saveJob(info)
+		if err != nil { // the disk may be full: make room and try again
+			c.collect()
+			err = c.store.saveJob(info)
+		}
+		if err != nil {
+			c.log.Error("a job's result is only kept until the service ends", "job", id, "error", err)
+			c.mu.Lock()
+			if c.unsaved == nil {
+				c.unsaved = map[string]JobInfo{}
+			}
+			c.unsaved[id] = info
+			c.mu.Unlock()
 		}
 		c.Event("core", "job_ended", event)
 		c.store.forgetOldJobs()
@@ -250,7 +261,11 @@ type jobIn struct {
 func (c *Core) jobInfo(id string) (JobInfo, *Job, error) {
 	c.mu.Lock()
 	j := c.job
+	ended, unsaved := c.unsaved[id]
 	c.mu.Unlock()
+	if unsaved {
+		return ended, nil, nil
+	}
 	if j != nil && j.snapshot().Job == id {
 		return j.snapshot(), j, nil
 	}

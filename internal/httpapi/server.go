@@ -123,7 +123,7 @@ func (s *server) operate(w http.ResponseWriter, r *http.Request) {
 	case !out.started && (!res.OK || res.Observed != nil):
 		reply(w, res)
 	case !res.OK:
-		_ = out.write(res)
+		_ = out.fail(res)
 	case !out.started:
 		_ = out.start()
 	}
@@ -198,6 +198,16 @@ func (s *stream) write(r core.Result) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.line(r)
+}
+
+// fail ends a started stream with an error. The status that the answer can no longer have is in the line.
+func (s *stream) fail(r core.Result) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.line(struct {
+		core.Result
+		Status int `json:"status"`
+	}{r, status(r)})
 }
 
 func (s *stream) start() error {

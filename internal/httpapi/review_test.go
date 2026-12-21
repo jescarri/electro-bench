@@ -1,10 +1,20 @@
 package httpapi_test
 
 import (
+	"archive/tar"
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -53,7 +63,8 @@ func TestAStreamWithNothingToSayStillSendsHeartbeats(t *testing.T) {
 }
 
 func TestTheHolderSeesTheEndOfItsOwnRun(t *testing.T) {
-	jig := startJig(t, core.Options{}, lamp{})
+	slow := func(context.Context) error { time.Sleep(100 * time.Millisecond); return nil }
+	jig := startJig(t, core.Options{}, lamp{safe: slow})
 	holder := jig.take()
 	lines := holder.follow("run.follow", "")
 	if l := <-lines; !strings.Contains(l, "run_start") {
@@ -148,5 +159,188 @@ func TestAnImageOffsetNearTheLargestNumberIsRefused(t *testing.T) {
 	r := jig.do(http.MethodPut, "/v1/bundles", string(b))
 	if r.status != 400 || r.Error.Code != "invalid_bundle" || !strings.Contains(r.Error.Reason, "offset") {
 		t.Fatalf("%d %s", r.status, r.body)
+	}
+}
+
+func TestOnAFullDiskTheHolderCanStillLetGo(t *testing.T) {
+	disk := &fullDisk{}
+	reached := 0
+	jig := startJig(t, core.Options{OpenFile: disk.open}, lamp{safe: func(context.Context) error { reached++; return nil }})
+	holder := jig.take()
+	disk.fill(t)
+	before := reached
+	if r := holder.op("lamp.set", `{"level":1}`); r.Error.Code != "disk_full" {
+		t.Fatalf("a change that cannot be recorded: %s", r.body)
+	}
+	if r := holder.op("health", ""); !r.OK {
+		t.Errorf("health: %s", r.body)
+	}
+	if r := holder.op("hold.release", ""); !r.OK || reached != before+1 {
+		t.Fatalf("release: %s, %d times in the safe state", r.body, reached-before)
+	}
+	disk.empty()
+	if r := jig.op("hold.take", ""); !r.OK {
+		t.Fatalf("take after the release: %s", r.body)
+	}
+}
+
+// fullDisk is a file system that can run out of space.
+type fullDisk struct {
+	mu    sync.Mutex
+	full  bool
+	files []*os.File
+}
+
+func (d *fullDisk) open(name string, flag int, perm fs.FileMode) (*os.File, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.full {
+		return os.OpenFile("/dev/full", os.O_RDWR, 0)
+	}
+	f, err := os.OpenFile(name, flag, perm)
+	if strings.HasSuffix(name, "timeline.jsonl") {
+		d.files = append(d.files, f)
+	}
+	return f, err
+}
+
+func (d *fullDisk) fill(t *testing.T) {
+	t.Helper()
+	devFull, err := os.OpenFile("/dev/full", os.O_RDWR, 0)
+	if err != nil {
+		t.Skip("needs /dev/full:", err)
+	}
+	defer func() { _ = devFull.Close() }()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.full = true
+	for _, f := range d.files {
+		if err := syscall.Dup3(int(devFull.Fd()), int(f.Fd()), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (d *fullDisk) empty() { d.mu.Lock(); defer d.mu.Unlock(); d.full = false }
+
+// bell is a driver whose job takes until it is told to end.
+type bell struct{ end chan struct{} }
+
+func (bell) Name() string                       { return "bell" }
+func (bell) Health(context.Context) core.Health { return core.Health{Usable: true} }
+func (bell) Safe(context.Context) error         { return nil }
+func (b bell) Operations() []core.Operation {
+	return []core.Operation{core.JobOp("bell.ring", "Ring.", func(context.Context, *core.Call, struct{}) (func(context.Context, *core.Job) (lampOut, error), error) {
+		return func(context.Context, *core.Job) (lampOut, error) { <-b.end; return lampOut{5}, nil }, nil
+	})}
+}
+
+func TestAJobThatEndsOnAFullDiskKeepsItsResult(t *testing.T) {
+	disk := &fullDisk{}
+	b := bell{make(chan struct{})}
+	jig := startJig(t, core.Options{OpenFile: disk.open}, b)
+	id := jig.take().op("bell.ring", "").observed(t)["job"].(string)
+	disk.fill(t)
+	close(b.end)
+	jig.op("job.wait", `{"job":"`+id+`"}`)
+	for _, op := range []string{"job.status", "job.wait"} {
+		if r := jig.op(op, `{"job":"`+id+`"}`); !strings.Contains(r.body, `"state":"succeeded"`) || !strings.Contains(r.body, `"level":5`) {
+			t.Errorf("%s: %s", op, r.body)
+		}
+	}
+	if r := jig.op("job.list", ""); !strings.Contains(r.body, `"state":"succeeded"`) {
+		t.Errorf("job.list: %s", r.body)
+	}
+}
+
+func TestManyClientsAtOnce(t *testing.T) {
+	jig := startJig(t, core.Options{}, lamp{})
+	holder := jig.take()
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			if r := jig.op("health", ""); !strings.Contains(r.body, `{"name":"storage","usable":true`) {
+				t.Errorf("health: %s", r.body)
+			}
+		})
+		wg.Go(func() {
+			if r := holder.do(http.MethodPut, "/v1/bundles", string(good(t, strings.Repeat("x", i+1)))); !r.OK {
+				t.Errorf("upload: %s", r.body)
+			}
+		})
+	}
+	wg.Wait()
+	holder.op("hold.release", "")
+	var list struct{ Runs []core.RunInfo }
+	if err := json.Unmarshal(jig.op("run.list", "").Raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Runs) != 1 || len(list.Runs[0].Bundles) != 20 || list.Runs[0].Ended == nil {
+		t.Fatalf("%+v", list)
+	}
+}
+
+func TestASparseArchiveIsRefused(t *testing.T) {
+	jig := startJig(t, core.Options{}, lamp{}).take()
+	const size = 1 << 20
+	zeros := strings.Repeat("\x00", size)
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	m := manifest(zeros)
+	_ = w.WriteHeader(&tar.Header{Name: m.name, Mode: 0o644, Size: int64(len(m.content))})
+	_, _ = w.Write([]byte(m.content))
+	_ = w.Flush()
+	// Go's writer refuses to make sparse files, so the PAX header is written by hand: format 0.1, no data.
+	records := ""
+	for _, kv := range []string{"GNU.sparse.size=" + strconv.Itoa(size), "GNU.sparse.numblocks=1", "GNU.sparse.map=" + strconv.Itoa(size) + ",0"} {
+		n := len(kv) + 4
+		if n > 99 {
+			t.Fatal("record too long")
+		}
+		records += fmt.Sprintf("%d %s\n", n, kv)
+	}
+	raw := func(name string, kind byte, content string) {
+		var one bytes.Buffer
+		o := tar.NewWriter(&one)
+		if err := o.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content))}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = o.Write([]byte(content))
+		_ = o.Flush()
+		h := one.Bytes()
+		h[156] = kind
+		copy(h[148:156], "        ")
+		sum := 0
+		for _, c := range h[:512] {
+			sum += int(c)
+		}
+		copy(h[148:156], fmt.Sprintf("%06o\x00 ", sum))
+		b.Write(h)
+	}
+	raw("pax", 'x', records)
+	raw("0x1000.bin", '0', "")
+	b.Write(make([]byte, 1024))
+	r := jig.do(http.MethodPut, "/v1/bundles", b.String())
+	if r.status != 400 || r.Error.Code != "invalid_bundle" || !strings.Contains(r.Error.Reason, "sparse") {
+		t.Fatalf("%d bytes became %d: %d %s", b.Len(), size, r.status, r.body)
+	}
+}
+
+func TestASecondServiceDoesNotTouchTheFirstOnesUploads(t *testing.T) {
+	dir := t.TempDir()
+	startJig(t, core.Options{DataDir: dir}, lamp{})
+	upload := filepath.Join(dir, "tmp", "upload-1")
+	if err := os.Mkdir(upload, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	second, err := core.New(core.Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Start(); err == nil {
+		t.Fatal("two services use one folder")
+	}
+	if _, err := os.Stat(upload); err != nil {
+		t.Fatal(err)
 	}
 }

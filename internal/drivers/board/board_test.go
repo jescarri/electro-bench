@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -363,4 +364,91 @@ func TestTheLogStartsWhenThePortOpensNotBefore(t *testing.T) {
 	if !w.Matched || w.Position != 0 {
 		t.Fatalf("%+v", w)
 	}
+}
+
+func TestAPatternUsesWholeLines(t *testing.T) {
+	b := newBench(t)
+	mini := b.plug("1-1.1")
+	jig := b.start()
+	connected(t, jig)
+	mini.print(t, "ip=192.1")
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		mini.print(t, "68.4.17\r\nnext")
+	}()
+	var w waited
+	jig.Observe("serial.wait", `{"pattern":"^ip=(\\S+)$","from":0}`, &w)
+	if !w.Matched || w.Match != "ip=192.168.4.17" || w.Position != 0 || w.Next != 15 {
+		t.Fatalf("%+v", w)
+	}
+	// A later line is found at its real position, although a carriage return came before it.
+	jig.Observe("serial.wait", `{"pattern":"^next$","from":0,"timeout_ms":300}`, &w)
+	if !w.Matched || w.Position != 17 || w.Next != 21 {
+		t.Fatalf("a last line without an end, once the time is over: %+v", w)
+	}
+	jig.Observe("serial.wait", `{"pattern":"17\\r\\n","from":0}`, &w)
+	if !w.Matched || w.Next != 17 {
+		t.Fatalf("a pattern with the carriage return: %+v", w)
+	}
+}
+
+func TestATimeLimitHoldsWhileTheBoardKeepsPrinting(t *testing.T) {
+	b := newBench(t)
+	mini := b.plug("1-1.1")
+	jig := b.start()
+	connected(t, jig)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				mini.print(t, strings.Repeat("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", 30))
+			}
+		}
+	})
+	defer wg.Wait()
+	defer close(stop)
+	began := time.Now()
+	var w waited
+	jig.Observe("serial.wait", `{"pattern":"(a|b)*[ac]{20}(a|c)*x","timeout_ms":500}`, &w)
+	if took := time.Since(began); w.Matched || took > 6*time.Second { // one search can take seconds with the race detector
+		t.Fatalf("after %v: %+v", took, w)
+	}
+}
+
+func TestHealthWhileTheBoardIsPluggedInAndOut(t *testing.T) {
+	b := newBench(t)
+	b.plug("1-1.1")
+	jig := b.start()
+	connected(t, jig)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				for _, op := range []string{"health", "board.status"} {
+					if r := jig.Op(op, ""); r.Status == 500 {
+						t.Errorf("%s: %s", op, r.Body)
+						return
+					}
+				}
+			}
+		})
+	}
+	for range 5 {
+		b.unplug("1-1.1")
+		time.Sleep(50 * time.Millisecond)
+		b.plug("1-1.1")
+		time.Sleep(150 * time.Millisecond)
+	}
+	close(stop)
+	wg.Wait()
 }

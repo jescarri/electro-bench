@@ -115,6 +115,21 @@ func platformIO(dir, build, env string) (Build, error) {
 	if older(path, filepath.Join(dir, "platformio.ini")) {
 		return Build{}, noBuild("%s is older than platformio.ini, so its offsets may be wrong; %s -e %s", path, make, env)
 	}
+	// The app's offset can come from the partition table, and pio run alone does not write it down again.
+	tables, err := filepath.Glob(filepath.Join(dir, "*.csv"))
+	if err != nil {
+		return Build{}, err
+	}
+	for _, im := range data.Extra.Images {
+		if strings.Contains(filepath.Base(im.Path), "partition") {
+			tables = append(tables, im.Path)
+		}
+	}
+	for _, table := range tables {
+		if older(path, table) {
+			return Build{}, noBuild("%s is older than %s, so its offsets may be wrong; %s -e %s", path, filepath.Base(table), make, env)
+		}
+	}
 	b := Build{Tool: "platformio", Flash: Flash{Mode: "keep", Freq: "keep", Size: "keep"}}
 	app := data.Extra.App
 	if strings.Contains(filepath.Base(data.Compiler), "lx106") { // the compiler of the ESP8266, whose images name no chip

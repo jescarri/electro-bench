@@ -114,6 +114,14 @@ func TestMissingOrUnclearBuildOutputIsAUsageErrorThatNamesTheFile(t *testing.T) 
 			}
 		}
 	}
+	touch := func(file string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			later := time.Now().Add(time.Hour)
+			if err := os.Chtimes(filepath.Join(dir, file), later, later); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for _, c := range []struct {
 		name, project string
 		change        func(*testing.T, string)
@@ -128,6 +136,13 @@ func TestMissingOrUnclearBuildOutputIsAUsageErrorThatNamesTheFile(t *testing.T) 
 				t.Fatal(err)
 			}
 		}, nil, "older than platformio.ini"},
+		{"PlatformIO, partitions newer", "platformio-esp32", touch(".pio/build/d1_mini32/partitions.bin"), nil, "older than"},
+		{"PlatformIO, partition table newer", "platformio-esp32", func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "partitions.csv"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			touch("partitions.csv")(t, dir)
+		}, nil, "older than partitions.csv"},
 		{"PlatformIO, two environments", "platformio-esp32", func(t *testing.T, dir string) {
 			if err := os.CopyFS(filepath.Join(dir, ".pio/build/other"), os.DirFS(filepath.Join(dir, ".pio/build/d1_mini32"))); err != nil {
 				t.Fatal(err)

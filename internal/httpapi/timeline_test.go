@@ -277,7 +277,15 @@ func (w witness) Operations() []core.Operation {
 func TestTheTimelineCanBeFollowedLiveThroughAnHTTPSProxy(t *testing.T) {
 	jig := startJig(t, core.Options{}, lamp{})
 	target, _ := url.Parse(jig.url)
-	proxy := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(target))
+	forward := httputil.NewSingleHostReverseProxy(target)
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Without this, Go's proxy sometimes breaks its connection to the jig when the answer starts before
+		// the proxy has noticed the end of the request body.
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			t.Error(err)
+		}
+		forward.ServeHTTP(w, r)
+	}))
 	t.Cleanup(proxy.Close)
 	holder := jig.take()
 

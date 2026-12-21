@@ -37,6 +37,8 @@ type store struct {
 	limit int64
 	open  func(name string, flag int, perm fs.FileMode) (*os.File, error)
 
+	probing sync.Mutex // one health check at a time writes the probe file
+
 	mu     sync.Mutex
 	pinned map[string]int // folders that are in use and must stay
 }
@@ -45,6 +47,7 @@ const timelineFile = "timeline.jsonl"
 
 var runID = regexp.MustCompile(`^\d{8}T\d{6}-[0-9a-f]{8}$`)
 
+// init needs the lock: it deletes what a last service left behind.
 func (s *store) init() error {
 	if err := os.RemoveAll(filepath.Join(s.dir, "tmp")); err != nil { // uploads that a crash cut off
 		return err
@@ -65,6 +68,8 @@ func (s *store) health() Health {
 	}
 	free := int64(fsinfo.Bavail) * fsinfo.Bsize
 	h := Health{Usable: true, Detail: map[string]any{"free_bytes": free, "limit_bytes": s.limit}}
+	s.probing.Lock()
+	defer s.probing.Unlock()
 	probe := filepath.Join(s.dir, "probe")
 	f, err := s.open(probe, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err == nil {
@@ -79,6 +84,9 @@ func (s *store) health() Health {
 
 // lock keeps a second service away from the same folder.
 func (s *store) lock() (*os.File, error) {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(filepath.Join(s.dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err

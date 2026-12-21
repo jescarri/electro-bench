@@ -108,10 +108,8 @@ func (c *Core) useBundle(runID, id string) {
 	if !slices.Contains(r.info.Bundles, id) {
 		r.info.Bundles = append(r.info.Bundles, id)
 	}
-	info := r.info
-	info.Bundles = slices.Clone(info.Bundles)
 	c.mu.Unlock()
-	if err := c.store.saveRun(info); err != nil {
+	if err := c.saveRun(r); err != nil {
 		c.log.Error("the run's record does not name a bundle", "run", runID, "bundle", id, "error", err)
 	}
 }

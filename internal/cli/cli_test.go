@@ -33,16 +33,27 @@ func (horn) Name() string                       { return "horn" }
 func (horn) Health(context.Context) core.Health { return core.Health{Usable: true} }
 func (horn) Safe(context.Context) error         { return nil }
 func (horn) Operations() []core.Operation {
-	return []core.Operation{core.Op("horn.blow-hard", "Blow the horn.",
-		func(_ context.Context, _ *core.Call, in hornIn) (hornIn, error) {
-			switch in.Outcome {
-			case "fail":
-				return in, core.Fail("horn_blocked", "a sock is in the horn")
-			case "refuse":
-				return in, core.Refuse("wrong_mode", false, "the horn is muted")
+	return []core.Operation{
+		core.StreamOp("horn.listen", "Listen to the horn.", func(ctx context.Context, _ *core.Call, in hornIn, emit func(hornIn) error) error {
+			if err := emit(in); err != nil {
+				return err
 			}
-			return in, nil
-		}, core.Hold),
+			if in.Outcome == "refuse" {
+				return core.Refuse("wrong_mode", false, "the horn is muted")
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}),
+		core.Op("horn.blow-hard", "Blow the horn.",
+			func(_ context.Context, _ *core.Call, in hornIn) (hornIn, error) {
+				switch in.Outcome {
+				case "fail":
+					return in, core.Fail("horn_blocked", "a sock is in the horn")
+				case "refuse":
+					return in, core.Refuse("wrong_mode", false, "the horn is muted")
+				}
+				return in, nil
+			}, core.Hold),
 		core.JobOp("horn.solo", "Play a solo.", func(_ context.Context, _ *core.Call, in hornIn) (func(context.Context, *core.Job) (hornIn, error), error) {
 			return func(_ context.Context, j *core.Job) (hornIn, error) {
 				j.Progress("play", 50)
@@ -266,5 +277,44 @@ func TestWaitForAJobPrintsOnlyItsResult(t *testing.T) {
 	}
 	if exit, out = b.jig("", "horn", "solo", "--volume", "2"); exit != 4 || !strings.Contains(out, `"code":"job_running"`) {
 		t.Fatalf("a second job at the same time: exit %d, %s", exit, out)
+	}
+}
+
+func TestAStreamThatFailsLateHasTheExitCodeOfItsError(t *testing.T) {
+	b := start(t, horn{})
+	exit, out := b.jig("", "horn", "listen", "--volume", "1", "--outcome", "refuse")
+	if exit != 4 || strings.Count(out, "\n") != 2 || !strings.Contains(out, "wrong_mode") {
+		t.Fatalf("exit %d, %s", exit, out)
+	}
+}
+
+func TestStoppingAStreamIsNoError(t *testing.T) {
+	b := start(t, horn{}).take()
+	run := func(args ...string) (int, string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		var stdout bytes.Buffer
+		c := &cli.CLI{Stdin: strings.NewReader(""), Stdout: &stdout, Getenv: func(k string) string { return b.env[k] }}
+		return c.Run(ctx, args), stdout.String()
+	}
+	if exit, out := run("horn", "listen", "--volume", "1"); exit != 0 || strings.Count(out, "\n") != 1 {
+		t.Errorf("exit %d, %s", exit, out)
+	}
+	if exit, out := run("horn", "solo", "--volume", "1", "--outcome", "long", "--wait"); exit != 130 || !strings.Contains(out, `"code":"interrupted"`) {
+		t.Errorf("exit %d, %s", exit, out)
+	}
+}
+
+func TestASavedLoginIsUsedWithAndWithoutAFinalSlash(t *testing.T) {
+	b := start(t, horn{})
+	address, token := b.env["JIG_URL"], b.env["JIG_TOKEN"]
+	delete(b.env, "JIG_URL")
+	delete(b.env, "JIG_TOKEN")
+	if exit, out := b.jig(token, "login", address+"/"); exit != 0 {
+		t.Fatalf("exit %d, %s", exit, out)
+	}
+	b.env["JIG_URL"] = address
+	if exit, out := b.jig("", "health"); exit != 0 {
+		t.Fatalf("exit %d, %s", exit, out)
 	}
 }

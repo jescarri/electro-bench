@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -23,6 +24,8 @@ type run struct {
 	used   time.Time // when the last one started or ended
 	ending bool
 	job    string // the running job, if any
+
+	saveMu sync.Mutex // one save of info at a time
 
 	filesMu sync.Mutex
 	files   map[string]*os.File
@@ -216,6 +219,17 @@ func (c *Core) newRun(client, holder string) (*run, error) {
 	return r, nil
 }
 
+// saveRun saves what is known about a run now. Two operations of a run may want that at once.
+func (c *Core) saveRun(r *run) error {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	c.mu.Lock()
+	info := r.info
+	info.Bundles = slices.Clone(info.Bundles)
+	c.mu.Unlock()
+	return c.store.saveRun(info)
+}
+
 // end ends a run: it stops the run's operations, reaches the safe state and saves the record.
 // c.life is held. self is the number of active operations that belong to the caller.
 func (c *Core) end(r *run, reason string, self int) []safeResult {
@@ -245,15 +259,22 @@ func (c *Core) end(r *run, reason string, self int) []safeResult {
 	c.run = nil
 	now := Time{c.clock.Now()}
 	r.info.Ended, r.info.EndReason = &now, reason
-	info := r.info
+	unpin := r.unpin
+	r.unpin = nil
 	c.mu.Unlock()
-	if err := errors.Join(r.tl.close(), r.closeFiles(), c.store.saveRun(info)); err != nil {
-		c.log.Error("the run's record is not complete", "run", info.ID, "error", err)
+	id := r.info.ID
+	saved := c.saveRun(r)
+	if saved != nil { // the disk may be full: make room and try again
+		c.collect()
+		saved = c.saveRun(r)
 	}
-	for _, f := range r.unpin {
+	if err := errors.Join(r.tl.close(), r.closeFiles(), saved); err != nil {
+		c.log.Error("the run's record is not complete", "run", id, "error", err)
+	}
+	for _, f := range unpin {
 		f()
 	}
-	c.log.Info("run ended", "run", info.ID, "reason", reason)
+	c.log.Info("run ended", "run", id, "reason", reason)
 	c.collect()
 	return safe
 }

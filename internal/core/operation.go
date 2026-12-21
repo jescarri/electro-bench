@@ -24,6 +24,7 @@ type Operation struct {
 
 	recorded bool // see Recorded
 	observer bool // see observer
+	always   bool // see always
 	resolved *jsonschema.Resolved
 	run      func(ctx context.Context, call *Call, input json.RawMessage) (any, error)
 	start    func(ctx context.Context, call *Call, input json.RawMessage) (func(context.Context, *Job) (any, error), error)
@@ -49,6 +50,10 @@ func Recorded(o *Operation) { o.recorded = true }
 // observer marks an operation that watches the run from outside: it does not end with the run, and does not
 // keep the hold while it goes on.
 func observer(o *Operation) { o.observer = true }
+
+// always marks a changing operation that goes ahead even if the timeline cannot be written, such as letting go of
+// the jig when the disk is full.
+func always(o *Operation) { o.always = true }
 
 // Op defines an operation. The schemas come from the field types and their json, jsonschema (description),
 // jig:"secret" and enum:"a,b" tags. A field without omitempty is required.

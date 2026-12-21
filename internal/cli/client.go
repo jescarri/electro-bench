@@ -26,12 +26,14 @@ type operation struct {
 	Description string             `json:"description"`
 	Input       *jsonschema.Schema `json:"input"`
 	Job         bool               `json:"job"`
+	Stream      bool               `json:"stream"`
 }
 
 // answer is the part of a result the CLI itself looks at.
 type answer struct {
 	OK        *bool           `json:"ok"`
 	Heartbeat bool            `json:"heartbeat"`
+	Status    int             `json:"status"` // of an error in a stream that had started
 	Observed  json.RawMessage `json:"observed"`
 	Error     struct {
 		Code   string `json:"code"`
@@ -52,6 +54,11 @@ func unreachable(format string, args ...any) *failure {
 	return &failure{exit: ExitUnreachable, code: "jig_unreachable", reason: fmt.Sprintf(format, args...)}
 }
 
+// errInterrupted is returned when this program was told to stop while it waited.
+func errInterrupted() *failure {
+	return &failure{exit: ExitInterrupted, code: "interrupted", reason: "stopped before the jig had answered"}
+}
+
 func (c *client) send(ctx context.Context, method, path string, body io.Reader, length int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
@@ -68,6 +75,12 @@ func (c *client) send(ctx context.Context, method, path string, body io.Reader, 
 		req.Header.Set("Jig-Run", c.run)
 	}
 	resp, err := httpClient.Do(req)
+	if ctx.Err() != nil {
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		return nil, errInterrupted()
+	}
 	if err != nil {
 		return nil, unreachable("%v", err)
 	}
@@ -90,7 +103,11 @@ func read(resp *http.Response, print func([]byte)) error {
 			if !a.Heartbeat {
 				print(line)
 				if !*a.OK {
-					return &failure{exit: exitCode(resp.StatusCode), code: a.Error.Code, reason: a.Error.Reason, printed: true}
+					status := resp.StatusCode
+					if a.Status != 0 {
+						status = a.Status
+					}
+					return &failure{exit: exitCode(status), code: a.Error.Code, reason: a.Error.Reason, printed: true}
 				}
 			}
 		}
@@ -99,6 +116,9 @@ func read(resp *http.Response, print func([]byte)) error {
 				return unreachable("%s answered with HTTP status %d, but not as a jig", resp.Request.URL.Host, resp.StatusCode)
 			}
 			return nil
+		}
+		if err != nil && resp.Request.Context().Err() != nil {
+			return errInterrupted()
 		}
 		if err != nil {
 			return unreachable("the connection broke: %v", err)

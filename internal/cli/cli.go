@@ -28,6 +28,7 @@ const (
 	ExitUsage       = 2
 	ExitUnreachable = 3
 	ExitRefused     = 4
+	ExitInterrupted = 130
 )
 
 // CLI is one invocation of the tool.
@@ -148,7 +149,7 @@ func commandName(op string) string { return "jig " + strings.Replace(op, ".", " 
 func (c *CLI) help(ctx context.Context, group string) error {
 	if group == "" {
 		_, _ = fmt.Fprint(c.Stdout, "jig: use an ESP32 board on the bench, over the network. Output is JSON.\n\n"+
-			"Exit codes: 0 success, 1 jig error, 2 usage, 3 jig unreachable, 4 refused.\n"+
+			"Exit codes: 0 success, 1 jig error, 2 usage, 3 jig unreachable, 4 refused, 130 interrupted.\n"+
 			"Address and token: jig login, or JIG_URL and JIG_TOKEN.\n"+
 			"hold take saves the run ID for later commands. Two agents on one machine each need their own JIG_STATE file.\n\nCommands:\n")
 		own := c.own()
@@ -287,7 +288,12 @@ func (c *CLI) operate(ctx context.Context, op *operation, args []string) error {
 	if wait {
 		return c.runJob(ctx, op, in)
 	}
-	return c.call(ctx, op, in)
+	err = c.call(ctx, op, in)
+	var f *failure
+	if op.Stream && errors.As(err, &f) && f.exit == ExitInterrupted {
+		return nil // that is how to end a stream
+	}
+	return err
 }
 
 // runJob starts a job and waits for its end. The job goes on in the jig if this program is stopped.
@@ -518,7 +524,7 @@ func (c *CLI) connect() error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return usagef("%v", err)
 	}
-	if v := c.Getenv("JIG_URL"); v != "" && v != s.URL {
+	if v := c.Getenv("JIG_URL"); v != "" && strings.TrimRight(v, "/") != strings.TrimRight(s.URL, "/") {
 		s = settings{URL: v} // a saved token goes only to the address it was saved for
 	}
 	if v := c.Getenv("JIG_TOKEN"); v != "" {

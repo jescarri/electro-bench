@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -171,24 +173,111 @@ func listen(ctx context.Context, address string, log *slog.Logger) (net.Listener
 	if net.ParseIP(host) != nil {
 		return net.Listen("tcp", address)
 	}
-	for told := false; ; {
-		ip, err := interfaceIP(host)
+	return listenOn(ctx, host, port, log, 2*time.Second, interfaceIPs)
+}
+
+// listenOn listens on an interface's IPv4 address, and moves along when the interface gets another one.
+func listenOn(ctx context.Context, name, port string, log *slog.Logger, every time.Duration,
+	addresses func(string) ([]net.IP, error)) (net.Listener, error) {
+	var ip net.IP
+	open := func() (net.Listener, error) {
+		ips, err := addresses(name)
+		if err != nil || slices.ContainsFunc(ips, ip.Equal) {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("%s has no IPv4 address", name)
+		}
+		l, err := net.Listen("tcp", net.JoinHostPort(ips[0].String(), port))
 		if err == nil {
-			return net.Listen("tcp", net.JoinHostPort(ip.String(), port))
+			ip = ips[0]
+		}
+		return l, err
+	}
+	for told := false; ; {
+		l, err := open()
+		if err == nil {
+			ctx, cancel := context.WithCancel(ctx)
+			m := &moving{l: l, cancel: cancel}
+			go func() {
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(every):
+					}
+					// Without an address, such as while the cable is out, the old listener stays.
+					if l, err := open(); err == nil && l != nil {
+						log.Info("the interface has a new address", "interface", name, "listen", l.Addr().String())
+						m.move(l)
+					}
+				}
+			}()
+			return m, nil
 		}
 		if !told {
-			log.Warn("waiting for the network", "interface", host, "reason", err)
+			log.Warn("waiting for the network", "interface", name, "reason", err)
 			told = true
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(time.Second):
+		case <-time.After(min(every, time.Second)):
 		}
 	}
 }
 
-func interfaceIP(name string) (net.IP, error) {
+// moving is a listener whose address can change. Connections that are open stay open.
+type moving struct {
+	cancel context.CancelFunc
+
+	mu     sync.Mutex
+	l      net.Listener
+	closed bool
+}
+
+func (m *moving) now() (net.Listener, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.l, m.closed
+}
+
+// Accept implements net.Listener.
+func (m *moving) Accept() (net.Conn, error) {
+	for {
+		l, _ := m.now()
+		conn, err := l.Accept()
+		if now, closed := m.now(); err != nil && now != l && !closed {
+			continue
+		}
+		return conn, err
+	}
+}
+
+// Addr implements net.Listener.
+func (m *moving) Addr() net.Addr { l, _ := m.now(); return l.Addr() }
+
+// Close implements net.Listener.
+func (m *moving) Close() error {
+	m.cancel()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed = true
+	return m.l.Close()
+}
+
+func (m *moving) move(to net.Listener) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		_ = to.Close()
+		return
+	}
+	_ = m.l.Close()
+	m.l = to
+}
+
+func interfaceIPs(name string) ([]net.IP, error) {
 	i, err := net.InterfaceByName(name)
 	if err != nil {
 		return nil, err
@@ -197,10 +286,11 @@ func interfaceIP(name string) (net.IP, error) {
 	if err != nil {
 		return nil, err
 	}
+	var ips []net.IP
 	for _, a := range addrs {
 		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil {
-			return n.IP, nil
+			ips = append(ips, n.IP)
 		}
 	}
-	return nil, fmt.Errorf("%s has no IPv4 address", name)
+	return ips, nil
 }

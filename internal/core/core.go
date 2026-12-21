@@ -80,7 +80,8 @@ type Core struct {
 	mu       sync.Mutex
 	drained  *sync.Cond // an operation or job of the holder ended
 	run      *run
-	job      *Job // the running job
+	job      *Job               // the running job
+	unsaved  map[string]JobInfo // ended jobs that the disk had no room for
 	stopping bool
 }
 
@@ -124,11 +125,11 @@ func New(opts Options, drivers ...Driver) (*Core, error) {
 
 // Start opens the data folder, starts the drivers and brings the jig to its safe state.
 func (c *Core) Start() error {
-	if err := c.store.init(); err != nil {
-		return err
-	}
 	var err error
 	if c.lock, err = c.store.lock(); err != nil {
+		return err
+	}
+	if err := c.store.init(); err != nil {
 		return err
 	}
 	if err := c.store.closeCrashed(Time{c.clock.Now()}); err != nil {
@@ -300,10 +301,10 @@ func (c *Core) perform(ctx context.Context, op *Operation, req Request, shown ma
 	c.log.Info("operation", "operation", op.Name, "client", req.Client, "input", shown)
 	finish, err := c.note(r, holder, op, req.Client, shown, secrets)
 	if err != nil {
-		// What cannot be recorded is not done.
-		e := asError(err)
 		c.log.Error("cannot write the timeline", "operation", op.Name, "error", err)
-		return Failed(e)
+		if op.NeedsHold && !op.always { // a change that cannot be recorded is not made
+			return Failed(err)
+		}
 	}
 
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -345,7 +346,7 @@ func (c *Core) note(r *run, holder bool, op *Operation, client string, input map
 	r.tl.hide(secrets)
 	seq, err := r.tl.append("core", "operation", map[string]any{"operation": op.Name, "client": client, "input": input})
 	if err != nil && holder && !errors.Is(err, errTimelineClosed) {
-		return nil, err
+		return func(map[string]any) {}, err
 	}
 	return func(result map[string]any) {
 		result["operation"], result["operation_seq"] = op.Name, seq
@@ -400,7 +401,7 @@ func (c *Core) operations() []Operation {
 				return r, nil
 			}),
 		Op("hold.take", "Take the jig for yourself and start a run. Brings the jig to its safe state first.", c.take),
-		Op("hold.release", "End your run, bring the jig to its safe state and save the run's record.", c.release, Hold),
+		Op("hold.release", "End your run, bring the jig to its safe state and save the run's record.", c.release, Hold, always),
 		Op("hold.status", "Report who holds the jig and until when.", c.holdStatus),
 		Op("run.list", "List the saved runs, oldest first.", c.listRuns, Recorded),
 		Op("run.timeline", "Read events of a run's timeline.", c.readTimeline, Recorded),
