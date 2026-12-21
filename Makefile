@@ -26,9 +26,9 @@ build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/jig ./cmd/jig
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/arm64/jigd ./cmd/jigd
 
-# Copy the service to the Pi and start it. Ticket 06 replaces this with a real install.
+# Install the jig on the Pi, or update it. Safe to repeat: see deploy/install.sh.
 deploy: build
-	deploy/deploy.sh $(PI)
+	deploy/install.sh $(PI)
 
 # Tests against the real Pi: compiled here, run there as root. They need the bench, so they are not in `check`.
 check-pi: deploy

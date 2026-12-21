@@ -16,10 +16,22 @@ No system package was installed and no system file was changed. `jig login` save
 
 ## Raspberry Pi (`electrobench`)
 
+`make deploy` runs `deploy/install.sh`, which makes every change below and nothing else. It is safe to repeat. To undo all of it, do the
+Remove column from the bottom row up.
+
 | Name | Version | Source | Why | What it changed | Remove |
 | --- | --- | --- | --- | --- | --- |
-| jigd | this repo | `make deploy` | The jig's service | `/opt/jig/`, `/etc/jig/bench.yaml`, `/var/lib/jig/`, `/run/systemd/system/jigd.service` (gone after a reboot) | `systemctl stop jigd`, delete the unit and the three folders |
-| esptool | 5.7.0, arm64 | GitHub release, SHA-256 pinned in `deploy/fetch-esptool.sh` | Flashes the board (ticket 05) | `/opt/jig/esptool-5.7.0/`, link `/opt/jig/esptool` | delete them |
+| hostapd | 2:2.10-24+rpt3+deb13u2 | Debian | The jig runs it as the access point (ticket 07) | the package; `hostapd.service` masked | `apt-get purge hostapd`, `systemctl unmask hostapd` |
+| mosquitto | 2.0.21-1 | Debian | The jig runs it as the MQTT broker (ticket 10) | the package, user `mosquitto`; `mosquitto.service` masked, so it never ran | `apt-get purge mosquitto`, `systemctl unmask mosquitto` |
+| dnsmasq | | | The jig runs `dnsmasq-base` (already installed) for DHCP and DNS | `dnsmasq.service` masked (`/etc/systemd/system/dnsmasq.service` links to `/dev/null`), so a later `dnsmasq` package cannot start its own | `systemctl unmask dnsmasq` |
+| Radios | | | WiFi and Bluetooth for the drivers | both unblocked with `rfkill`; NetworkManager's saved WiFi state set to on (`nmcli radio wifi on`), because it blocks WiFi at boot otherwise | `nmcli radio wifi off`, `rfkill block bluetooth` |
+| WiFi country | CA | | Channels and power allowed in Canada | `/etc/modprobe.d/jig-wifi-country.conf` (`options cfg80211 ieee80211_regdom=CA`), and `iw reg set CA` until the next boot | delete the file and reboot |
+| NetworkManager | | | The jig runs WiFi on `wlan0` itself; `eth0` stays with NetworkManager | `/etc/NetworkManager/conf.d/90-jig.conf` (`unmanaged-devices=interface-name:wlan0`) | delete it, `nmcli general reload conf`, `nmcli device set wlan0 managed yes` |
+| Network rollback | | this repo | Undoes the NetworkManager change if SSH stops working during the install | `/opt/jig/net-rollback.sh`; while an install runs, `/var/lib/jig-install/` and the transient unit `jig-net-rollback.timer` | delete them |
+| jigd | this repo | `make deploy` | The jig's service, started on boot, restarted after a crash | `/opt/jig/jigd`, `/etc/systemd/system/jigd.service` (enabled), `/etc/jig/bench.yaml` (only when missing), `/var/lib/jig/` (tokens, bundles, runs) | `systemctl disable --now jigd`, delete the unit and the three folders |
+| esptool | 5.7.0, arm64 | GitHub release, SHA-256 pinned in `deploy/fetch-esptool.sh` | Flashes the board (ticket 05) | `/opt/jig/esptool-5.7.0/`, link `/opt/jig/esptool`, `/opt/jig/fetch-esptool.sh` | delete them |
+
+Before ticket 06, `make deploy` put the unit in `/run/systemd/system/`; the install removes it.
 
 `/home/jescarri/esp8266-flash-backup/` holds the first 4 MB of the ESP8266's flash as it was before this project wrote to it (its old firmware
 uses no more; reading above 4 MB fails). It may contain WiFi credentials, so only its owner can read it. To restore it:

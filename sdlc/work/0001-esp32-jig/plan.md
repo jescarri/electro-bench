@@ -180,7 +180,8 @@ also needs the auto-reset circuit on the FTDI adapter.
   after the port opens, at about 315 KB/s, until the board prints something new. More bytes than the line can carry are therefore treated as a
   replay: the driver drops them, resets the adapter over USB, which does not reset the board, and notes it on the timeline. What the adapter
   delivers in the first 20 ms after opening is dropped too, because it was received before the port was open.
-- `make deploy` installs a systemd unit in `/run`, not a transient one, because the hardware tests stop and restart the service.
+- `make deploy` installed a systemd unit in `/run` until ticket 06. Since then it runs the install (`deploy/install.sh`), which is safe to repeat and
+  installs the unit in `/etc`.
 - `internal/jigtest/` is new: it runs the service with fake drivers for the tests of every driver package and of `test/pi`.
 - **PlatformIO reports less than planned** (ticket 04). `pio run` does not write `idedata.json`; `pio run -t idedata` does, and the CLI says so when the
   file is missing or older than `platformio.ini`. The file has no flash mode, speed or size, so such a bundle says `keep`: use what is in the image. For
@@ -206,3 +207,8 @@ also needs the auto-reset circuit on the FTDI adapter.
   unbound and bound the driver, which a real plug does not do, so it is not known whether pulling the cable causes this too.
 - The replug test resets the adapter's USB side before it binds the driver, as plugging in does. Without that, the first 64 bytes after a replug were
   lost in 8 of 14 tries on the CP2104; with it in 0 of 24, and closing and opening the port alone lost nothing in 14 tries.
+- Tickets 06 to 10 are built on one branch and merged by one MR, at Jesus's request.
+- **NetworkManager blocks WiFi on boot** (ticket 06) when its saved radio state is off, also for an interface it does not manage. `rfkill unblock`
+  alone was undone by the next reboot, so the install also turns the radio on with `nmcli radio wifi on`.
+- The WiFi country is set with a `cfg80211` module option in `/etc/modprobe.d/`; the Pi has no `raspi-config`. The packages' services are masked,
+  `dnsmasq.service` too although only `dnsmasq-base` is installed, so that a later package cannot start one.
