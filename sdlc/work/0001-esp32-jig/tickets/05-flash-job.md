@@ -1,6 +1,6 @@
 # 05: Flash job
 
-Status: todo
+Status: done
 Blocked by: 03, 04
 Type: feature
 
@@ -15,15 +15,15 @@ creates it. Version 5 names its options `write-flash`, `erase-flash` and `--afte
 
 ## Acceptance criteria
 
-- [ ] Flashing writes and verifies the images, then resets the board. It can erase the whole flash first (R3).
-- [ ] The log after a flash includes the first boot line (R7).
-- [ ] A bundle for another chip, with overlapping images, or too big for the flash is refused before anything is written (R4).
-- [ ] A flash is a job with progress. It finishes when the client disconnects or the hold would expire, and its result can be read later (R5, R23).
-- [ ] A service restart during a flash leaves the job reported as failed, never as running or successful (R5, R26).
-- [ ] After any failure the recorder has the port again (R7).
-- [ ] A missing esptool and an unplugged board give different jig errors (R26).
-- [ ] Child programs get arguments as a list, never through a shell, and are gone after the service is killed (N10).
-- [ ] A 1 MB image at 460,800 baud finishes within 60 seconds (N4).
+- [x] Flashing writes and verifies the images, then resets the board. It can erase the whole flash first (R3).
+- [x] The log after a flash includes the first boot line (R7).
+- [x] A bundle for another chip, with overlapping images, or too big for the flash is refused before anything is written (R4).
+- [x] A flash is a job with progress. It finishes when the client disconnects or the hold would expire, and its result can be read later (R5, R23).
+- [x] A service restart during a flash leaves the job reported as failed, never as running or successful (R5, R26).
+- [x] After any failure the recorder has the port again (R7).
+- [x] A missing esptool and an unplugged board give different jig errors (R26).
+- [x] Child programs get arguments as a list, never through a shell, and are gone after the service is killed (N10).
+- [x] A 1 MB image at 460,800 baud finishes within 60 seconds (N4).
 
 ## Proof
 

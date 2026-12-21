@@ -1,6 +1,6 @@
 # 01: Service and CLI skeleton
 
-Status: todo
+Status: done
 Blocked by: None
 Type: feature
 
@@ -16,14 +16,14 @@ operation registry, result format, HTTP routes and CLI commands exist, so later 
 
 ## Acceptance criteria
 
-- [ ] An operation defined once appears in `GET /v1/ops`, as an HTTP route and as a CLI command, with no other code (R29).
-- [ ] Every response is an observation or a jig error with a code, a reason and `retryable`, in the spec's format (R26).
-- [ ] The CLI prints JSON and uses the plan's exit codes for success, jig error, usage error, unreachable and refused (R28).
-- [ ] `jigd token create`, `list` and `revoke` work on the Pi. The token is shown once and stored hashed; a revoked token stops working without a restart (R30, N6).
-- [ ] Missing and wrong tokens get the same refusal on every path, including health, documentation and paths that do not exist (R30).
-- [ ] The listen address is configurable and defaults to the Ethernet interface only (N5).
-- [ ] A secret field never appears in the service's logs (N6).
-- [ ] `jig health` works from this machine against the Pi.
+- [x] An operation defined once appears in `GET /v1/ops`, as an HTTP route and as a CLI command, with no other code (R29).
+- [x] Every response is an observation or a jig error with a code, a reason and `retryable`, in the spec's format (R26).
+- [x] The CLI prints JSON and uses the plan's exit codes for success, jig error, usage error, unreachable and refused (R28).
+- [x] `jigd token create`, `list` and `revoke` work on the Pi. The token is shown once and stored hashed; a revoked token stops working without a restart (R30, N6).
+- [x] Missing and wrong tokens get the same refusal on every path, including health, documentation and paths that do not exist (R30).
+- [x] The listen address is configurable and defaults to the Ethernet interface only (N5).
+- [x] A secret field never appears in the service's logs (N6).
+- [x] `jig health` works from this machine against the Pi.
 
 ## Proof
 
