@@ -212,3 +212,11 @@ also needs the auto-reset circuit on the FTDI adapter.
   alone was undone by the next reboot, so the install also turns the radio on with `nmcli radio wifi on`.
 - The WiFi country is set with a `cfg80211` module option in `/etc/modprobe.d/`; the Pi has no `raspi-config`. The packages' services are masked,
   `dnsmasq.service` too although only `dnsmasq-base` is installed, so that a later package cannot start one.
+- **WiFi access point** (ticket 07). Internet access is switched by replacing the jig's nftables table in one transaction, setting
+  `forwarding` on `wlan0` and `eth0` only (not `net.ipv4.ip_forward` for every interface), and writing the Pi's DNS servers into a file that
+  dnsmasq reads again when it changes; dnsmasq runs without a cache, so with internet off no outside name resolves. Neither program restarts.
+  The safe state sets both `forwarding` values to 0, because after a crash the old value is unknown and the Pi forwards nothing else.
+  IPv6 is turned off on `wlan0` and dropped by the firewall. `jigd` has flags for the interfaces and the network (`--wifi`, `--uplink`,
+  `--wifi-network`).
+- The driver tests use the test binary itself as fake hostapd, dnsmasq and wpa_supplicant, started under those names, and a fake for the
+  commands that change the Pi's network (`ip`, `nft`, sysctl). What the firewall lets through is proven on the Pi only.

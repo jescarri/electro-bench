@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -40,6 +41,7 @@ const usage = `jigd: the jig's service
 
 type config struct {
 	listen, data, bench, esptool string
+	wifi, uplink, wifiNetwork    string
 	idle                         time.Duration
 	diskLimit                    size
 	uploadLimit                  size
@@ -87,6 +89,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fs.StringVar(&cfg.data, "data", "/var/lib/jig", "folder for tokens, bundles, runs and jobs")
 	fs.StringVar(&cfg.bench, "bench", "/etc/jig/bench.yaml", "bench config: the known boards and their wiring")
 	fs.StringVar(&cfg.esptool, "esptool", "/opt/jig/esptool", "path of esptool")
+	fs.StringVar(&cfg.wifi, "wifi", "wlan0", "interface of the test WiFi")
+	fs.StringVar(&cfg.uplink, "uplink", "eth0", "interface of the Ethernet side, for internet access on the test WiFi")
+	fs.StringVar(&cfg.wifiNetwork, "wifi-network", "192.168.50.0/24", "IPv4 network of the jig's access point, /16 to /28")
 	fs.DurationVar(&cfg.idle, "idle", 10*time.Minute, "a hold without operations expires after this time")
 	fs.Var(&cfg.diskLimit, "disk-limit", "old runs and bundles are deleted above this size")
 	fs.Var(&cfg.uploadLimit, "upload-limit", "larger uploads are refused")
@@ -127,10 +132,14 @@ func serve(ctx context.Context, cfg config, tokens auth.Store) error {
 	if err != nil {
 		return err
 	}
+	network, err := netip.ParsePrefix(cfg.wifiNetwork)
+	if err != nil || !network.Addr().Is4() || network.Bits() < 16 || network.Bits() > 28 {
+		return fmt.Errorf("--wifi-network %q is not an IPv4 network from /16 to /28", cfg.wifiNetwork)
+	}
 	c, err := core.New(core.Options{
 		Log: log, Version: version, DataDir: cfg.data, IdleTimeout: cfg.idle, DiskLimit: int64(cfg.diskLimit),
 		UploadLimit: int64(cfg.uploadLimit),
-	}, drivers.All(bench, cfg.esptool)...)
+	}, drivers.All(drivers.Config{Bench: bench, Esptool: cfg.esptool, WiFi: cfg.wifi, Uplink: cfg.uplink, WiFiNetwork: network})...)
 	if err != nil {
 		return err
 	}

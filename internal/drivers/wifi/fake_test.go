@@ -1,0 +1,288 @@
+package wifi_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jescarri/electro-bench/internal/core"
+	"github.com/jescarri/electro-bench/internal/drivers/wifi"
+	"github.com/jescarri/electro-bench/internal/jigtest"
+)
+
+// The test binary also plays the outside programs: started under one of their names, it acts as a fake of it.
+// A fake records how it was started, prints what the test tells it to, and ends when told to "die".
+func TestMain(m *testing.M) {
+	if name := filepath.Base(os.Args[0]); slices.Contains(fakeNames, name) {
+		os.Exit(fakeProgram(name, os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+var fakeNames = []string{"hostapd", "dnsmasq", "wpa_supplicant", "iw"}
+
+// ready is what each fake prints once it has started.
+var ready = map[string]string{
+	"hostapd":        "wlan0: interface state COUNTRY_UPDATE->ENABLED\nwlan0: AP-ENABLED",
+	"dnsmasq":        "dnsmasq: started, version 2.91 cache disabled",
+	"wpa_supplicant": "Successfully initialized wpa_supplicant",
+}
+
+func fakeProgram(name string, args []string) int {
+	dir := os.Getenv("WIFI_FAKE_DIR")
+	record := map[string]any{"args": args}
+	for _, a := range args {
+		if b, err := os.ReadFile(a); err == nil { // a configuration file
+			record["file"] = string(b)
+		} else if path, ok := strings.CutPrefix(a, "-c"); ok && path != "" {
+			if b, err := os.ReadFile(path); err == nil {
+				record["file"] = string(b)
+			}
+		}
+	}
+	line, _ := json.Marshal(record)
+	f, err := os.OpenFile(filepath.Join(dir, name+".starts"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 9
+	}
+	_, _ = f.Write(append(line, '\n'))
+	_ = f.Close()
+	if b, err := os.ReadFile(filepath.Join(dir, name+".fail")); err == nil {
+		fmt.Print(string(b))
+		return 1
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, name+".once")); err == nil { // print and end, like iw
+		fmt.Print(string(b))
+		return 0
+	}
+	if r := ready[name]; r != "" {
+		fmt.Println(r)
+	}
+	// Only what is said after this start counts.
+	old, _ := os.ReadFile(filepath.Join(dir, name+".say"))
+	said := strings.Count(string(old), "\n")
+	for {
+		b, _ := os.ReadFile(filepath.Join(dir, name+".say"))
+		lines := strings.Split(string(b), "\n")
+		for ; said < len(lines)-1; said++ {
+			if lines[said] == "die" {
+				fmt.Println("terminating")
+				return 3
+			}
+			fmt.Println(lines[said])
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// fakes are the outside programs and the Pi's network for one test.
+type fakes struct {
+	t   *testing.T
+	dir string
+	sys *fakeSystem
+}
+
+func newFakes(t *testing.T) *fakes {
+	dir := t.TempDir()
+	t.Setenv("WIFI_FAKE_DIR", dir)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range fakeNames {
+		if err := os.Symlink(self, filepath.Join(dir, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &fakes{t: t, dir: dir, sys: &fakeSystem{sysctl: map[string]string{}}}
+}
+
+func (f *fakes) options() wifi.Options {
+	return wifi.Options{
+		Dir: filepath.Join(f.dir, "run"), Hostapd: filepath.Join(f.dir, "hostapd"), Dnsmasq: filepath.Join(f.dir, "dnsmasq"),
+		WpaSupplicant: filepath.Join(f.dir, "wpa_supplicant"), Iw: filepath.Join(f.dir, "iw"), System: f.sys,
+		Resolvers: func() ([]string, error) { return []string{"10.10.20.2"}, nil },
+	}
+}
+
+// say makes a running fake print a line.
+func (f *fakes) say(name, line string) {
+	f.t.Helper()
+	fh, err := os.OpenFile(filepath.Join(f.dir, name+".say"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = fh.Close() }()
+	if _, err := fh.WriteString(line + "\n"); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// fail makes the next starts of a fake print text and end with an error.
+func (f *fakes) fail(name, text string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, name+".fail"), []byte(text), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+type start struct {
+	Args []string `json:"args"`
+	File string   `json:"file"`
+}
+
+// starts lists how a fake was started, oldest first.
+func (f *fakes) starts(name string) []start {
+	f.t.Helper()
+	b, err := os.ReadFile(filepath.Join(f.dir, name+".starts"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var list []start
+	for sc := bufio.NewScanner(bytes.NewReader(b)); sc.Scan(); {
+		var s start
+		if err := json.Unmarshal(sc.Bytes(), &s); err != nil {
+			f.t.Fatal(err)
+		}
+		list = append(list, s)
+	}
+	return list
+}
+
+// fakeSystem is the Pi's network: it keeps the firewall table, the interface addresses and kernel settings.
+type fakeSystem struct {
+	mu       sync.Mutex
+	commands []string
+	table    string // the ruleset loaded; empty when there is no table
+	addrs    []string
+	up       bool
+	sysctl   map[string]string
+	failNft  bool
+}
+
+func (s *fakeSystem) Command(_ context.Context, program string, args ...string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.commands = append(s.commands, program+" "+strings.Join(args, " "))
+	switch {
+	case program == "nft" && len(args) == 2 && args[0] == "-f":
+		if s.failNft {
+			return "Error: syntax error", fmt.Errorf("exit status 1")
+		}
+		b, err := os.ReadFile(args[1])
+		if err != nil {
+			return "", err
+		}
+		s.table = string(b)
+	case program == "nft" && slices.Equal(args, []string{"list", "tables", "inet"}):
+		if s.table != "" {
+			return "table inet jig", nil
+		}
+	case program == "nft" && slices.Equal(args, []string{"delete", "table", "inet", "jig"}):
+		s.table = ""
+	case program == "ip" && len(args) >= 2 && args[0] == "addr" && args[1] == "flush":
+		s.addrs = nil
+	case program == "ip" && len(args) >= 3 && args[0] == "addr" && args[1] == "add":
+		s.addrs = append(s.addrs, args[2])
+	case program == "ip" && len(args) == 4 && args[0] == "link":
+		s.up = args[3] == "up"
+	}
+	return "", nil
+}
+
+func (s *fakeSystem) Sysctl(name, value string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.sysctl[name]
+	s.sysctl[name] = value
+	return old, nil
+}
+
+func (s *fakeSystem) HasInterface(name string) bool { return name == "wlan0" || name == "eth0" }
+
+func (s *fakeSystem) state() (table string, addrs []string, sysctl map[string]string, commands int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.table, slices.Clone(s.addrs), maps(s.sysctl), len(s.commands)
+}
+
+func maps(m map[string]string) map[string]string {
+	c := make(map[string]string, len(m))
+	for k, v := range m {
+		c[k] = v
+	}
+	return c
+}
+
+// logBuffer collects the service's log.
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// startJig runs the service with the WiFi driver on fakes, and returns a client that holds the jig.
+func startJig(t *testing.T, f *fakes, change func(*wifi.Options)) (*jigtest.Jig, *logBuffer) {
+	t.Helper()
+	opts := f.options()
+	if change != nil {
+		change(&opts)
+	}
+	log := &logBuffer{}
+	j := jigtest.Start(t, core.Options{Log: slog.New(slog.NewTextHandler(io.MultiWriter(log), nil))}, wifi.New(opts))
+	return j.Take(), log
+}
+
+type event struct {
+	Source string         `json:"source"`
+	Type   string         `json:"type"`
+	Data   map[string]any `json:"data"`
+}
+
+func timeline(j *jigtest.Jig) []event {
+	j.T.Helper()
+	var out struct{ Events []event }
+	j.Observe("run.timeline", `{"limit":1000}`, &out)
+	return out.Events
+}
+
+// waitEvent waits for a WiFi event of a type, and returns it.
+func waitEvent(j *jigtest.Jig, typ string) event {
+	j.T.Helper()
+	var found event
+	jigtest.Eventually(j.T, "a wifi event "+typ, func() bool {
+		for _, e := range timeline(j) {
+			if e.Source == "wifi" && e.Type == typ {
+				found = e
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
