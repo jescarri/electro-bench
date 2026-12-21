@@ -89,11 +89,17 @@ type BlueZ struct {
 	discovering bool
 	app         *registration
 	adv         *registration
-	peripherals map[string]*Peripheral // by address
+	peripherals map[string]*Peripheral        // by address
+	cache       map[dbus.ObjectPath][]Service // what a device had when it was last connected, as BlueZ keeps it
 	received    []Notification
+	scanError   string
+}
 
-	// ScanError, when set, is the D-Bus error that StartDiscovery returns.
-	ScanError string
+// RefuseScans makes StartDiscovery return this D-Bus error; empty lets it scan again.
+func (b *BlueZ) RefuseScans(dbusError string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.scanError = dbusError
 }
 
 type registration struct {
@@ -143,7 +149,7 @@ type object struct {
 // Start connects the fake to the bus as org.bluez.
 func Start(t testing.TB, address string, opts Options) *BlueZ {
 	t.Helper()
-	b := &BlueZ{t: t, address: address, opts: opts, peripherals: map[string]*Peripheral{}}
+	b := &BlueZ{t: t, address: address, opts: opts, peripherals: map[string]*Peripheral{}, cache: map[dbus.ObjectPath][]Service{}}
 	if err := b.connect(); err != nil {
 		t.Fatal(err)
 	}
@@ -578,10 +584,11 @@ type adapter struct{ b *BlueZ }
 func (a adapter) SetDiscoveryFilter(map[string]dbus.Variant) *dbus.Error { return nil }
 
 func (a adapter) StartDiscovery() *dbus.Error {
-	if a.b.ScanError != "" {
-		return dbus.NewError(a.b.ScanError, []any{"refused by the fake"})
-	}
 	a.b.mu.Lock()
+	if a.b.scanError != "" {
+		defer a.b.mu.Unlock()
+		return dbus.NewError(a.b.scanError, []any{"refused by the fake"})
+	}
 	if !a.b.powered {
 		a.b.mu.Unlock()
 		return dbus.NewError("org.bluez.Error.NotReady", []any{"Resource Not Ready"})
@@ -630,6 +637,9 @@ func (a adapter) RemoveDevice(path dbus.ObjectPath) *dbus.Error {
 	}
 	a.b.dropGATT(path)
 	a.b.remove(path)
+	a.b.mu.Lock()
+	delete(a.b.cache, path)
+	a.b.mu.Unlock()
 	return nil
 }
 
@@ -650,7 +660,15 @@ func (d device) Connect() *dbus.Error {
 		return dbus.NewError("org.bluez.Error.AlreadyConnected", []any{"Already Connected"})
 	}
 	d.b.set(d.path, iDevice, "Connected", true)
-	for i, s := range p.Services {
+	// Like BlueZ, the fake keeps the services of a device it has seen until the device is removed.
+	d.b.mu.Lock()
+	services, cached := d.b.cache[d.path]
+	if !cached {
+		services = p.Services
+		d.b.cache[d.path] = services
+	}
+	d.b.mu.Unlock()
+	for i, s := range services {
 		sp := d.path + dbus.ObjectPath(fmt.Sprintf("/service%04x", i+1))
 		d.b.add(sp, map[string]map[string]dbus.Variant{iService: {"UUID": dbus.MakeVariant(s.UUID), "Primary": dbus.MakeVariant(true),
 			"Device": dbus.MakeVariant(d.path)}})

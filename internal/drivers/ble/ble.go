@@ -43,7 +43,8 @@ type Driver struct {
 	core *core.Core
 	ctx  context.Context
 
-	change sync.Mutex // held while a role starts or stops; taken before mu
+	change  sync.Mutex // held while a role starts or stops; taken before mu
+	scanner sync.Mutex // one scan at a time
 
 	mu        sync.Mutex
 	conn      *dbus.Conn
@@ -332,7 +333,7 @@ func (d *Driver) signals(conn *dbus.Conn, ch chan *dbus.Signal) {
 				path, _ := s.Body[0].(dbus.ObjectPath)
 				ifaces, _ := s.Body[1].(map[string]map[string]dbus.Variant)
 				if on, _ := ifaces[iDevice]["Connected"].Value().(bool); on && d.ours(path) {
-					d.connection(path, true)
+					d.linked(path, true)
 				}
 			}
 		case iObjects + ".InterfacesRemoved":
@@ -341,7 +342,7 @@ func (d *Driver) signals(conn *dbus.Conn, ch chan *dbus.Signal) {
 				ifaces, _ := s.Body[1].([]string)
 				for _, i := range ifaces {
 					if i == iDevice {
-						d.connection(path, false)
+						d.linked(path, false)
 					}
 				}
 			}
@@ -355,7 +356,7 @@ func (d *Driver) signals(conn *dbus.Conn, ch chan *dbus.Signal) {
 			case iDevice:
 				if v, ok := changed["Connected"]; ok {
 					on, _ := v.Value().(bool)
-					d.connection(s.Path, on)
+					d.linked(s.Path, on)
 				}
 			case iChar:
 				if v, ok := changed["Value"]; ok {
@@ -368,8 +369,8 @@ func (d *Driver) signals(conn *dbus.Conn, ch chan *dbus.Signal) {
 	_ = conn
 }
 
-// connection notes a device connecting or disconnecting, once for each change.
-func (d *Driver) connection(path dbus.ObjectPath, on bool) {
+// linked notes a device connecting or disconnecting, once for each change.
+func (d *Driver) linked(path dbus.ObjectPath, on bool) {
 	d.mu.Lock()
 	was := d.connected[path]
 	if on {
@@ -393,7 +394,7 @@ func (d *Driver) connection(path dbus.ObjectPath, on bool) {
 	} else {
 		d.event("disconnected", data)
 		if cl != nil {
-			cl.lost(path)
+			cl.lost(path, d.core.Now())
 		}
 	}
 }

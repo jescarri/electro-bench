@@ -160,3 +160,141 @@ func rfkill(t *testing.T, block bool) {
 	}
 	t.Fatal("the Pi has no Bluetooth rfkill switch")
 }
+
+// freshBoot resets the board, so that its Bluetooth LE starts with nothing set up.
+func freshBoot(t *testing.T, j *jigtest.Jig) {
+	t.Helper()
+	var r struct{ Position int64 }
+	j.Observe("board.reset", "", &r)
+	var w waited
+	j.Observe("serial.wait", fmt.Sprintf(`{"pattern":"testfw ready","from":%d,"timeout_ms":10000}`, r.Position), &w)
+	if !w.Matched {
+		t.Fatal("the test firmware did not start")
+	}
+}
+
+const testfwService = "e1ec7b00-0000-4000-8000-000000000001"
+
+func testfwChar(n string) string { return "e1ec7b00-0000-4000-8000-0000000000" + n }
+
+func TestTheJigUsesTheBoardAsABluetoothClient(t *testing.T) {
+	j := connect(t).Take()
+	t.Cleanup(func() { j.Op("hold.release", "") })
+	testfw(t, j, "ble-serve")
+	freshBoot(t, j)
+	addr := ask(t, j, "ble-serve a", `ble serving a as ([0-9a-f:]{17})`, 10*time.Second)[0]
+
+	var scan struct {
+		Devices []struct {
+			Address, Name string
+			RSSI          int
+			Services      []string
+		}
+	}
+	j.Observe("ble.scan", `{"timeout_ms":15000,"name":"testfw"}`, &scan)
+	var seen bool
+	for _, d := range scan.Devices {
+		if strings.EqualFold(d.Address, addr) {
+			seen = true
+			if d.Name != "testfw" || d.RSSI >= 0 || d.RSSI < -100 || len(d.Services) != 1 || d.Services[0] != testfwService {
+				t.Errorf("the scan reports %+v", d)
+			}
+		}
+	}
+	if !seen {
+		t.Fatalf("the scan did not see the board %s: %+v", addr, scan)
+	}
+
+	var s struct {
+		Services []struct {
+			UUID            string
+			Characteristics []struct {
+				UUID  string
+				Flags []string
+			}
+		}
+	}
+	j.Observe("ble.connect", fmt.Sprintf(`{"address":%q}`, addr), &s)
+	var flags []string
+	for _, sv := range s.Services {
+		if sv.UUID == testfwService {
+			for _, c := range sv.Characteristics {
+				flags = append(flags, c.UUID[len(c.UUID)-2:]+"="+strings.Join(c.Flags, ","))
+			}
+		}
+	}
+	if strings.Join(flags, " ") != "02=read 03=write-without-response,write 04=read,notify" {
+		t.Errorf("the board's characteristics: %v in %+v", flags, s)
+	}
+	var read struct{ Value string }
+	j.Observe("ble.read", fmt.Sprintf(`{"characteristic":%q}`, testfwChar("02")), &read)
+	if read.Value != "counter 1" {
+		t.Errorf("read %+v", read)
+	}
+	from := serialPosition(t, j)
+	j.Observe("ble.write", fmt.Sprintf(`{"characteristic":%q,"value_hex":"0102"}`, testfwChar("03")), nil)
+	j.Observe("ble.write", fmt.Sprintf(`{"characteristic":%q,"value_hex":"0304","without_response":true}`, testfwChar("03")), nil)
+	var w waited
+	j.Observe("serial.wait", fmt.Sprintf(`{"pattern":"ble server write hex 0102\\n(.*\\n)*ble server write hex 0304","from":%d,"timeout_ms":5000}`, from), &w)
+	if !w.Matched {
+		t.Error("the board did not get both writes")
+	}
+	j.Observe("ble.subscribe", fmt.Sprintf(`{"characteristic":%q}`, testfwChar("04")), nil)
+	ask(t, j, "ble-notify 0a0b", `ble server notified 1`, 5*time.Second)
+	var n struct {
+		Received     bool
+		Notification struct {
+			ValueHex string `json:"value_hex"`
+		}
+	}
+	j.Observe("ble.wait", `{"timeout_ms":5000}`, &n)
+	if !n.Received || n.Notification.ValueHex != "0a0b" {
+		t.Errorf("the notification: %+v", n)
+	}
+
+	// The board drops the connection: the jig notes it, and a read says it is not connected.
+	ask(t, j, "ble-drop", `ble dropped`, 5*time.Second)
+	jigtest.Eventually(t, "the disconnection on the timeline", func() bool { return strings.Contains(bleEvents(t, j), "disconnected") })
+	if r := j.Op("ble.read", fmt.Sprintf(`{"characteristic":%q}`, testfwChar("02"))); r.OK || r.Error.Code != "ble_not_connected" {
+		t.Errorf("a read after the board dropped the connection: %s", r.Body)
+	}
+
+	// Both roles at once: the jig is a device for the board, and the board's client.
+	j.Observe("ble.connect", fmt.Sprintf(`{"address":%q}`, addr), nil)
+	j.Observe("ble.device-start", jigProfile, nil)
+	ask(t, j, "ble-connect jig-test 15000", `ble connected`, 20*time.Second)
+	ask(t, j, "ble-read 180d 2a37", `ble read 2a37 hex 0048`, 5*time.Second)
+	j.Observe("ble.read", fmt.Sprintf(`{"characteristic":%q}`, testfwChar("02")), &read)
+	var st struct{ Connected []string }
+	j.Observe("ble.device-status", "", &st)
+	if len(st.Connected) != 1 {
+		t.Logf("connected: %v (one link carries both roles when the addresses match)", st.Connected)
+	}
+	j.Observe("ble.device-stop", "", nil)
+	j.Observe("ble.disconnect", "", nil)
+
+	// Other firmware with other services: the jig sees the new ones, not what BlueZ remembers.
+	flashed(t, j, startFlash(t, j, upload(t, j), ""))
+	ask(t, j, "ble-serve b", `ble serving b`, 10*time.Second)
+	j.Observe("ble.connect", fmt.Sprintf(`{"address":%q}`, addr), &s)
+	if len(s.Services) == 0 || s.Services[len(s.Services)-1].UUID != "e1ec7b00-0000-4000-8000-0000000000b1" {
+		t.Errorf("after new firmware: %+v", s)
+	}
+	for _, sv := range s.Services {
+		if sv.UUID == testfwService {
+			t.Errorf("the old service is still listed: %+v", s)
+		}
+	}
+
+	// The safe state disconnects.
+	from = serialPosition(t, j)
+	j.Observe("hold.release", "", nil)
+	j2 := hold(t)
+	j2.Observe("serial.wait", fmt.Sprintf(`{"pattern":"ble server disconnected","from":%d,"timeout_ms":10000}`, from), &w)
+	if !w.Matched {
+		t.Error("the safe state did not disconnect the board")
+	}
+	if strings.Contains(command(t, "bluetoothctl", "show"), "Discovering: yes") {
+		t.Error("a scan still runs")
+	}
+}

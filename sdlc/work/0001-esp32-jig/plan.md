@@ -261,3 +261,12 @@ also needs the auto-reset circuit on the FTDI adapter.
 - The ESP32 test firmware uses the `huge_app.csv` partition table (3 MB app, no OTA): WiFi and Bluetooth LE together are 1.76 MB.
 - The fake BlueZ is `internal/drivers/ble/fakebluez`, on a private `dbus-daemon` that each test starts; it needs `dbus-daemon` on the machine.
   The Pi has no `rfkill` program, so the Pi test blocks the radio through `/sys/class/rfkill`.
+- **Bluetooth LE as a client** (ticket 12). A scan first removes the devices BlueZ remembers that are neither connected nor paired, so every
+  device it reports was seen by this scan. `ble.connect` removes the board's device the same way before it scans for it and connects: BlueZ
+  keeps a device's services across connections, and would otherwise report what older firmware had. Notifications are waited on with
+  `ble.wait`, which counts them like positions in the serial log (`seq`, `from`, `next`), rather than with a stream. One client connection
+  at a time. Both roles at once work on the Pi 4 with the ESP32.
+- The Pi test changes the board's services by flashing the test firmware again and serving the other set (`ble-serve b`): to BlueZ that is the
+  same address with another GATT database, which is what other firmware is.
+- The ESP32's BLE library (Arduino-ESP32 4.0) refuses a characteristic whose permissions do not match its properties, and says so only in
+  its log; the test firmware checks for it.

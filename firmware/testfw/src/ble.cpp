@@ -1,5 +1,6 @@
 // Bluetooth LE, for the jig's two roles. As a client of the jig's device, the board connects, reads, writes and
-// subscribes. The ESP8266 has no Bluetooth, so it has none of these commands.
+// subscribes. As a server, it offers one of two sets of services, so that the jig can see the services change.
+// The ESP8266 has no Bluetooth, so it has none of these commands.
 #if defined(ESP32)
 #include <BLE.h>
 
@@ -149,6 +150,87 @@ static Command bleSub("ble-sub", "<service> <characteristic>: subscribe, and pri
   });
   if (s) Serial.printf("ble subscribed %s\n", w[1].c_str());
   else Serial.printf("ble subscribe failed %s\n", s.toString());
+});
+
+// The server's services. Set b stands for other firmware: the jig must not report set a from its cache.
+#define TESTFW_UUID(n) "e1ec7b00-0000-4000-8000-0000000000" n
+static BLEServer server;
+static BLECharacteristic counter, notifier;
+static bool serving = false;
+
+static Command bleServe("ble-serve", "<a|b>: offer a set of services and advertise as testfw", [](const String &args) {
+  if (serving) {
+    Serial.println("ble serve failed: serving already");
+    return;
+  }
+  if (args != "a" && args != "b") {
+    Serial.println("ble-serve needs a or b");
+    return;
+  }
+  if (!begin()) return;
+  server = BLE.createServer();
+  server.onConnect([](BLEServer &, const BLEConnInfo &conn) { Serial.printf("ble server connected %s\n", conn.getAddress().toString().c_str()); });
+  server.onDisconnect([](BLEServer &s, const BLEConnInfo &, uint8_t reason) {
+    Serial.printf("ble server disconnected reason 0x%02x\n", reason);
+    s.startAdvertising();
+  });
+  BLEUUID service(args == "a" ? TESTFW_UUID("01") : TESTFW_UUID("b1"));
+  BLEService svc = server.createService(service);
+  if (args == "a") {
+    // The library refuses a characteristic whose permissions do not match its properties, and says so only in its log.
+    counter = svc.createCharacteristic(BLEUUID(TESTFW_UUID("02")), BLEProperty::Read, BLEPermission::ReadOpen);
+    BLECharacteristic input =
+      svc.createCharacteristic(BLEUUID(TESTFW_UUID("03")), BLEProperty::Write | BLEProperty::WriteNR, BLEPermission::WriteOpen);
+    input.onWrite([](BLECharacteristic &c, const BLEConnInfo &) {
+      size_t len = 0;
+      const uint8_t *v = c.getValue(&len);
+      Serial.printf("ble server write hex %s\n", hex(v, len).c_str());
+    });
+    notifier = svc.createCharacteristic(BLEUUID(TESTFW_UUID("04")), BLEProperty::Read | BLEProperty::Notify, BLEPermission::ReadOpen);
+  } else {
+    counter = svc.createCharacteristic(BLEUUID(TESTFW_UUID("b2")), BLEProperty::Read, BLEPermission::ReadOpen);
+  }
+  if (!counter) {
+    Serial.println("ble serve failed: a characteristic was refused");
+    return;
+  }
+  BTStatus s = server.start();
+  if (!s) {
+    Serial.printf("ble serve failed %s\n", s.toString());
+    return;
+  }
+  // A value set before the server starts is not kept.
+  counter.setValue(String(args == "a" ? "counter 1" : "b"));  // a plain char pointer would pick the template that copies the pointer
+  BLEAdvertising adv = BLE.getAdvertising();
+  adv.setName("testfw");
+  adv.addServiceUUID(service);
+  s = adv.start();
+  if (!s) {
+    Serial.printf("ble serve failed %s\n", s.toString());
+    return;
+  }
+  serving = true;
+  Serial.printf("ble serving %s as %s\n", args.c_str(), BLE.getAddress().toString().c_str());
+});
+
+static Command bleNotify("ble-notify", "<hex>: send a notification from the server", [](const String &args) {
+  if (!notifier) {
+    Serial.println("ble notify failed: not serving a");
+    return;
+  }
+  uint8_t buf[512];
+  notifier.setValue(buf, unhex(args, buf, sizeof(buf)));
+  notifier.notify();
+  Serial.printf("ble server notified %d\n", static_cast<int>(notifier.getSubscribedCount()));
+});
+
+static Command bleInfo("ble-info", ": print the server's attribute handles", [](const String &) {
+  Serial.printf("ble info started %d counter 0x%04x notifier 0x%04x\n", server.isStarted(), counter.getHandle(), notifier.getHandle());
+});
+
+static Command bleDrop("ble-drop", ": disconnect every client of the server", [](const String &) {
+  for (const BLEConnInfo &c : server.getConnections()) server.disconnect(c.getHandle());
+  Serial.println("ble dropped");
 });
 
 static Command bleDisconnect("ble-disconnect", ": disconnect from the device", [](const String &) {
