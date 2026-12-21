@@ -1,0 +1,162 @@
+// Command jigd is the jig's service. It runs as root on the Raspberry Pi.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/spf13/pflag"
+
+	"github.com/jescarri/electro-bench/internal/auth"
+	"github.com/jescarri/electro-bench/internal/core"
+	"github.com/jescarri/electro-bench/internal/httpapi"
+)
+
+// version is set by the Makefile.
+var version = "dev"
+
+const usage = `jigd: the jig's service
+
+  jigd serve [flags]          run the service
+  jigd token create <name>    create a token and show it once
+  jigd token list             list the tokens' names
+  jigd token revoke <name>    revoke a token at once
+
+`
+
+type config struct {
+	listen, data string
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.Stdout)
+	stop()
+	if err != nil {
+		if !errors.Is(err, pflag.ErrHelp) {
+			fmt.Fprintln(os.Stderr, "jigd:", err)
+		}
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, out io.Writer) error {
+	var cfg config
+	fs := pflag.NewFlagSet("jigd", pflag.ContinueOnError)
+	fs.Usage = func() { fmt.Fprint(os.Stderr, usage+"Flags:\n"+fs.FlagUsages()) }
+	fs.StringVar(&cfg.listen, "listen", "eth0:8080", "address to listen on: <interface or IP address>:<port>")
+	fs.StringVar(&cfg.data, "data", "/var/lib/jig", "folder for tokens, bundles, runs and jobs")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	tokens := auth.Store{Path: filepath.Join(cfg.data, "tokens.json")}
+	args = fs.Args()
+	switch {
+	case len(args) == 1 && args[0] == "serve":
+		return serve(ctx, cfg, tokens)
+	case len(args) == 3 && args[0] == "token" && args[1] == "create":
+		token, err := tokens.Create(args[2])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, token)
+		return err
+	case len(args) == 3 && args[0] == "token" && args[1] == "revoke":
+		return tokens.Revoke(args[2])
+	case len(args) == 2 && args[0] == "token" && args[1] == "list":
+		list, err := tokens.List()
+		if err != nil {
+			return err
+		}
+		for _, t := range list {
+			_, _ = fmt.Fprintf(out, "%s\tcreated %s\n", t.Name, t.Created.Format(time.RFC3339))
+		}
+		return nil
+	}
+	fs.Usage()
+	return errors.New("unknown command")
+}
+
+func serve(ctx context.Context, cfg config, tokens auth.Store) error {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	c, err := core.New(core.Options{Log: log, Version: version})
+	if err != nil {
+		return err
+	}
+	l, err := listen(ctx, cfg.listen, log)
+	if err != nil {
+		return err
+	}
+	srv := httpapi.NewServer(httpapi.New(httpapi.Config{Core: c, Tokens: tokens, Log: log}), log)
+	log.Info("the jig is ready", "listen", l.Addr().String(), "version", version)
+	failed := make(chan error, 1)
+	go func() { failed <- srv.Serve(l) }()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(stop); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		_ = srv.Close()
+	}
+	return nil
+}
+
+// listen opens the API's address. A host that is an interface name stands for that interface's IPv4
+// address, and is waited for, because the network may come up after the service.
+func listen(ctx context.Context, address string, log *slog.Logger) (net.Listener, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if host == "" {
+		return nil, fmt.Errorf("listen address %q names no interface or IP address", address)
+	}
+	if net.ParseIP(host) != nil {
+		return net.Listen("tcp", address)
+	}
+	for told := false; ; {
+		ip, err := interfaceIP(host)
+		if err == nil {
+			return net.Listen("tcp", net.JoinHostPort(ip.String(), port))
+		}
+		if !told {
+			log.Warn("waiting for the network", "interface", host, "reason", err)
+			told = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func interfaceIP(name string) (net.IP, error) {
+	i, err := net.InterfaceByName(name)
+	if err != nil {
+		return nil, err
+	}
+	addrs, err := i.Addrs()
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil {
+			return n.IP, nil
+		}
+	}
+	return nil, fmt.Errorf("%s has no IPv4 address", name)
+}

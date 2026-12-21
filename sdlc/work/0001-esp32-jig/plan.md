@@ -170,3 +170,10 @@ also needs the auto-reset circuit on the FTDI adapter.
 ## Deviations
 
 <!-- Filled during build: when implementation departs from this plan, record it here in the same commit. -->
+
+- **The connected board is not an ESP32** (found 2026-12-21, before ticket 03). esptool reports an ESP8266EX with a 26 MHz crystal and 16 MB of
+  flash, MAC `c8:c9:a3:3b:19:70`, behind the CP2102 the plan calls the ESP32 D1 Mini. Tickets 01 to 05 are proven on it, because the jig treats the
+  chip as configuration (N9): bench config `chip: esp8266`, `baud: 74880`, the speed of its boot ROM. The ESP32 path is covered by saved build
+  output and the stub esptool only. Tickets 11, 12, 14 and 16 need a real ESP32, because an ESP8266 has no Bluetooth.
+- Tickets 01 to 05 are built on one branch and merged by one MR, at Jesus's request.
+- `deploy/fetch-esptool.sh` runs from `make deploy` (ticket 01) on, so the bench can be checked before ticket 05.

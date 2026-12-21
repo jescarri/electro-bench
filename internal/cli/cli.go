@@ -1,0 +1,382 @@
+// Package cli is the jig's command-line tool. Its commands come from the operation list the jig returns.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/spf13/pflag"
+)
+
+// Exit codes.
+const (
+	ExitOK          = 0
+	ExitJigError    = 1
+	ExitUsage       = 2
+	ExitUnreachable = 3
+	ExitRefused     = 4
+)
+
+// CLI is one invocation of the tool.
+type CLI struct {
+	Stdin  io.Reader
+	Stdout io.Writer
+	Getenv func(string) string
+
+	client *client
+}
+
+type command struct {
+	usage, short string
+	run          func(ctx context.Context, args []string) error
+}
+
+// own lists the commands that are not operations of the jig.
+func (c *CLI) own() map[string]command {
+	return map[string]command{
+		"login": {"jig login <url>", "Save the jig's address, and the token read from standard input.", c.login},
+		"ops":   {"jig ops", "Print every operation with its input and output schemas.", c.ops},
+	}
+}
+
+// Run executes the arguments and returns the exit code. Everything it prints is JSON, except help.
+func (c *CLI) Run(ctx context.Context, args []string) int {
+	err := c.dispatch(ctx, args)
+	if err == nil {
+		return ExitOK
+	}
+	var failed *failure
+	if !errors.As(err, &failed) {
+		failed = usagef("%v", err)
+	}
+	if !failed.printed {
+		c.print(map[string]any{"ok": false, "error": map[string]any{
+			"code": failed.code, "reason": failed.reason, "retryable": failed.exit == ExitUnreachable}})
+	}
+	return failed.exit
+}
+
+// failure ends the program with an exit code.
+type failure struct {
+	exit         int
+	code, reason string
+	printed      bool // the jig's own answer was printed already
+}
+
+func (f *failure) Error() string { return f.reason }
+
+func usagef(format string, args ...any) *failure {
+	return &failure{exit: ExitUsage, code: "usage", reason: fmt.Sprintf(format, args...)}
+}
+
+func (c *CLI) print(v any) {
+	e := json.NewEncoder(c.Stdout)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(v)
+}
+
+func (c *CLI) dispatch(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		return c.help(ctx, "")
+	}
+	own := c.own()
+	for _, n := range []int{2, 1} {
+		if len(args) >= n {
+			if cmd, ok := own[strings.Join(args[:n], " ")]; ok {
+				if wantsHelp(args[n:]) {
+					_, _ = fmt.Fprintf(c.Stdout, "%s\n\n%s\n", cmd.usage, cmd.short)
+					return nil
+				}
+				return cmd.run(ctx, args[n:])
+			}
+		}
+	}
+	if err := c.connect(); err != nil {
+		return err
+	}
+	ops, err := c.client.operations(ctx)
+	if err != nil {
+		return err
+	}
+	name, rest := args[0], args[1:]
+	if ops[name] == nil && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		name, rest = name+"."+rest[0], rest[1:]
+	}
+	op := ops[name]
+	if op == nil {
+		group := args[0] + "."
+		known := slices.ContainsFunc(names(ops), func(n string) bool { return strings.HasPrefix(n, group) })
+		if known && (len(args) == 1 || wantsHelp(args[1:])) {
+			return c.help(ctx, group)
+		}
+		return usagef("there is no command %q; run jig help", strings.Join(args[:min(2, len(args))], " "))
+	}
+	return c.operate(ctx, op, rest)
+}
+
+func wantsHelp(args []string) bool {
+	return len(args) > 0 && (args[0] == "--help" || args[0] == "-h")
+}
+
+func names(ops map[string]*operation) []string {
+	list := make([]string, 0, len(ops))
+	for n := range ops {
+		list = append(list, n)
+	}
+	slices.Sort(list)
+	return list
+}
+
+func commandName(op string) string { return "jig " + strings.Replace(op, ".", " ", 1) }
+
+func (c *CLI) help(ctx context.Context, group string) error {
+	if group == "" {
+		_, _ = fmt.Fprint(c.Stdout, "jig: use an ESP32 board on the bench, over the network. Output is JSON.\n\n"+
+			"Exit codes: 0 success, 1 jig error, 2 usage, 3 jig unreachable, 4 refused.\n"+
+			"Address and token: jig login, or JIG_URL and JIG_TOKEN.\n\nCommands:\n")
+		own := c.own()
+		for _, name := range slices.Sorted(func(yield func(string) bool) {
+			for n := range own {
+				if !yield(n) {
+					return
+				}
+			}
+		}) {
+			_, _ = fmt.Fprintf(c.Stdout, "  %-34s %s\n", own[name].usage, own[name].short)
+		}
+	}
+	err := c.connect()
+	var ops map[string]*operation
+	if err == nil {
+		ops, err = c.client.operations(ctx)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(c.Stdout, "\nThe jig's own commands are not listed: %v\n", err)
+		return nil
+	}
+	for _, n := range names(ops) {
+		if strings.HasPrefix(n, group) {
+			_, _ = fmt.Fprintf(c.Stdout, "  %-34s %s\n", commandName(n), ops[n].Description)
+		}
+	}
+	_, _ = fmt.Fprint(c.Stdout, "\nRun a command with --help for its flags.\n")
+	return nil
+}
+
+// flagsFor turns the input schema into flags. The returned function builds the JSON input.
+func flagsFor(op *operation, stdin io.Reader) (*pflag.FlagSet, func() (map[string]any, error)) {
+	fs := pflag.NewFlagSet(op.Name, pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.SortFlags = false
+	raw := fs.String("input", "", "the whole input as JSON, or - to read it from standard input; flags override it")
+	values := map[string]func() (any, error){}
+	for name, p := range op.Input.Properties {
+		flag := strings.ReplaceAll(name, "_", "-")
+		text := p.Description
+		if len(p.Enum) > 0 {
+			text += fmt.Sprintf(" %v", p.Enum)
+		}
+		if slices.Contains(op.Input.Required, name) {
+			text += " (required)"
+		}
+		switch schemaType(p) {
+		case "boolean":
+			v := fs.Bool(flag, false, text)
+			values[name] = func() (any, error) { return *v, nil }
+		case "integer":
+			v := fs.Int64(flag, 0, text)
+			values[name] = func() (any, error) { return *v, nil }
+		case "number":
+			v := fs.Float64(flag, 0, text)
+			values[name] = func() (any, error) { return *v, nil }
+		case "string":
+			v := fs.String(flag, "", text)
+			values[name] = func() (any, error) { return *v, nil }
+		default:
+			v := fs.String(flag, "", text+" (JSON)")
+			values[name] = func() (any, error) {
+				var j any
+				if err := json.Unmarshal([]byte(*v), &j); err != nil {
+					return nil, usagef("--%s is not JSON: %v", flag, err)
+				}
+				return j, nil
+			}
+		}
+	}
+	return fs, func() (map[string]any, error) {
+		input := map[string]any{}
+		if *raw != "" {
+			b := []byte(*raw)
+			if *raw == "-" {
+				var err error
+				if b, err = io.ReadAll(stdin); err != nil {
+					return nil, usagef("standard input: %v", err)
+				}
+			}
+			if err := json.Unmarshal(b, &input); err != nil || input == nil {
+				return nil, usagef("--input is not a JSON object")
+			}
+		}
+		for name, value := range values {
+			if fs.Changed(strings.ReplaceAll(name, "_", "-")) {
+				v, err := value()
+				if err != nil {
+					return nil, err
+				}
+				input[name] = v
+			}
+		}
+		for _, name := range op.Input.Required {
+			if _, ok := input[name]; !ok {
+				return nil, usagef("%s needs --%s", commandName(op.Name), strings.ReplaceAll(name, "_", "-"))
+			}
+		}
+		return input, nil
+	}
+}
+
+func schemaType(s *jsonschema.Schema) string {
+	if s.Type != "" {
+		return s.Type
+	}
+	for _, t := range s.Types {
+		if t != "null" {
+			return t
+		}
+	}
+	return ""
+}
+
+func (c *CLI) operate(ctx context.Context, op *operation, args []string) error {
+	fs, input := flagsFor(op, c.Stdin)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			_, _ = fmt.Fprintf(c.Stdout, "%s\n\n%s\n\n%s", commandName(op.Name), op.Description, fs.FlagUsages())
+			return nil
+		}
+		return usagef("%v", err)
+	}
+	if fs.NArg() > 0 {
+		return usagef("%s takes no argument %q; use flags", commandName(op.Name), fs.Arg(0))
+	}
+	in, err := input()
+	if err != nil {
+		return err
+	}
+	return c.call(ctx, op, in)
+}
+
+func (c *CLI) call(ctx context.Context, op *operation, input map[string]any) error {
+	return c.client.call(ctx, op.Name, input, func(line []byte) { _, _ = c.Stdout.Write(line) })
+}
+
+func (c *CLI) ops(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return usagef("jig ops takes no arguments")
+	}
+	if err := c.connect(); err != nil {
+		return err
+	}
+	return c.client.get(ctx, "/v1/ops", func(line []byte) { _, _ = c.Stdout.Write(line) })
+}
+
+// settings are what jig login saves.
+type settings struct {
+	URL   string `json:"url"`
+	Token string `json:"token"`
+}
+
+func (c *CLI) dir(variable, fallback string) string {
+	base := c.Getenv(variable)
+	if base == "" {
+		base = filepath.Join(c.Getenv("HOME"), fallback)
+	}
+	return filepath.Join(base, "jig")
+}
+
+func (c *CLI) settingsFile() string {
+	return filepath.Join(c.dir("XDG_CONFIG_HOME", ".config"), "config.json")
+}
+
+func (c *CLI) login(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return usagef("use: jig login <url>, with the token on standard input")
+	}
+	b, err := io.ReadAll(io.LimitReader(c.Stdin, 4096))
+	if err != nil {
+		return usagef("standard input: %v", err)
+	}
+	s := settings{URL: args[0], Token: strings.TrimSpace(string(b))}
+	if c.client, err = newClient(s); err != nil {
+		return err
+	}
+	if _, err := c.client.operations(ctx); err != nil {
+		return err // wrong tokens and addresses are not saved
+	}
+	if err := writePrivate(c.settingsFile(), s); err != nil {
+		return usagef("cannot save the login: %v", err)
+	}
+	c.print(map[string]any{"ok": true, "observed": map[string]string{"url": s.URL, "saved": c.settingsFile()}})
+	return nil
+}
+
+func (c *CLI) connect() error {
+	var s settings
+	b, err := os.ReadFile(c.settingsFile())
+	if err == nil {
+		if err := json.Unmarshal(b, &s); err != nil {
+			return usagef("%s: %v", c.settingsFile(), err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return usagef("%v", err)
+	}
+	if v := c.Getenv("JIG_URL"); v != "" && v != s.URL {
+		s = settings{URL: v} // a saved token goes only to the address it was saved for
+	}
+	if v := c.Getenv("JIG_TOKEN"); v != "" {
+		s.Token = v
+	}
+	c.client, err = newClient(s)
+	return err
+}
+
+func newClient(s settings) (*client, error) {
+	if s.URL == "" || s.Token == "" {
+		return nil, usagef("no address or token: use jig login <url>, or set JIG_URL and JIG_TOKEN")
+	}
+	u, err := url.Parse(s.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, usagef("%q is not an http:// or https:// address", s.URL)
+	}
+	return &client{base: strings.TrimRight(s.URL, "/"), token: s.Token}, nil
+}
+
+// writePrivate replaces a JSON file that only its owner can read.
+func writePrivate(path string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = tmp.Write(b)
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}

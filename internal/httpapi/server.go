@@ -1,0 +1,225 @@
+// Package httpapi serves the core's operations over HTTP. Its routes come from the operation list.
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jescarri/electro-bench/internal/core"
+)
+
+const (
+	maxInput  = 1 << 20
+	heartbeat = 15 * time.Second
+	// RunHeader carries the run ID of the client that holds the jig.
+	RunHeader = "Jig-Run"
+)
+
+// Tokens checks a token and returns its name.
+type Tokens interface {
+	Check(token string) (name string, ok bool, err error)
+}
+
+// Config configures the API.
+type Config struct {
+	Core      *core.Core
+	Tokens    Tokens
+	Log       *slog.Logger
+	Heartbeat time.Duration // on streams, so that a proxy does not close them; default 15 s
+}
+
+type server struct {
+	Config
+	mux *http.ServeMux
+}
+
+type clientKey struct{}
+
+// New returns the API's handler. The token check is in front of every path.
+func New(cfg Config) http.Handler {
+	if cfg.Heartbeat == 0 {
+		cfg.Heartbeat = heartbeat
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	s := &server{Config: cfg, mux: http.NewServeMux()}
+	s.mux.HandleFunc("GET /v1/ops", s.listOperations)
+	s.mux.HandleFunc("POST /v1/ops/{name}", s.operate)
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, core.Failed(core.NotFound("unknown_path", "The jig has no such path or method. GET /v1/ops lists what it offers.")))
+	})
+	return http.HandlerFunc(s.authenticate)
+}
+
+// NewServer returns an HTTP server for the API. It has no write limit, because streams stay open.
+func NewServer(h http.Handler, log *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:                      h,
+		ReadHeaderTimeout:            10 * time.Second,
+		IdleTimeout:                  2 * time.Minute,
+		DisableGeneralOptionsHandler: true, // "OPTIONS *" needs a token too
+		ErrorLog:                     slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+}
+
+func (s *server) authenticate(w http.ResponseWriter, r *http.Request) {
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	var name string
+	ok := false
+	if strings.EqualFold(scheme, "Bearer") && token != "" {
+		var err error
+		if name, ok, err = s.Tokens.Check(token); err != nil {
+			s.Log.Error("cannot read the tokens; refusing everyone", "error", err)
+			ok = false
+		}
+	}
+	if !ok {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		s.Log.Warn("refused a request without a valid token", "from", host)
+		w.Header().Set("Connection", "close") // do not read a body nobody will use
+		reply(w, core.Failed(core.Unauthorized))
+		return
+	}
+	s.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientKey{}, name)))
+}
+
+func client(r *http.Request) string {
+	name, _ := r.Context().Value(clientKey{}).(string)
+	return name
+}
+
+func (s *server) listOperations(w http.ResponseWriter, _ *http.Request) {
+	reply(w, core.Result{OK: true, Observed: map[string]any{"operations": s.Core.Operations()}})
+}
+
+func (s *server) operate(w http.ResponseWriter, r *http.Request) {
+	input, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxInput))
+	if err != nil {
+		reply(w, core.Failed(bodyError(err, maxInput)))
+		return
+	}
+	out := &stream{w: w}
+	stop := out.beat(s.Heartbeat)
+	res := s.Core.Do(r.Context(), core.Request{
+		Operation: r.PathValue("name"), Input: input, Client: client(r), RunID: r.Header.Get(RunHeader),
+	}, out.write)
+	stop()
+	switch {
+	case !out.started && (!res.OK || res.Observed != nil):
+		reply(w, res)
+	case !res.OK:
+		_ = out.write(res)
+	case !out.started:
+		_ = out.start()
+	}
+}
+
+func bodyError(err error, limit int64) error {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return &core.Error{Code: "too_large", Reason: "The request body is over the limit.", Class: core.ClassTooLarge,
+			Details: map[string]any{"limit_bytes": limit}}
+	}
+	return core.BadInput("The request body could not be read: %v", err)
+}
+
+// stream writes one JSON object per line.
+type stream struct {
+	mu      sync.Mutex
+	w       http.ResponseWriter
+	started bool
+}
+
+func (s *stream) write(r core.Result) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.line(r)
+}
+
+func (s *stream) start() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.header()
+}
+
+func (s *stream) header() error {
+	if !s.started {
+		s.started = true
+		s.w.Header().Set("Content-Type", "application/x-ndjson")
+		s.w.Header().Set("Cache-Control", "no-store")
+		s.w.Header().Set("X-Accel-Buffering", "no")
+		s.w.WriteHeader(http.StatusOK)
+	}
+	return http.NewResponseController(s.w).Flush()
+}
+
+func (s *stream) line(v any) error {
+	if err := s.header(); err != nil {
+		return err
+	}
+	if err := json.NewEncoder(s.w).Encode(v); err != nil {
+		return err
+	}
+	return http.NewResponseController(s.w).Flush()
+}
+
+// beat sends a heartbeat line while a started stream has nothing to say.
+func (s *stream) beat(every time.Duration) (stop func()) {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				s.mu.Lock()
+				if s.started {
+					_ = s.line(map[string]bool{"heartbeat": true})
+				}
+				s.mu.Unlock()
+			}
+		}
+	})
+	return func() { close(done); wg.Wait() }
+}
+
+func status(r core.Result) int {
+	if r.OK {
+		return http.StatusOK
+	}
+	switch r.Error.Class {
+	case core.ClassUnauthorized:
+		return http.StatusUnauthorized
+	case core.ClassInput:
+		return http.StatusBadRequest
+	case core.ClassNotFound:
+		return http.StatusNotFound
+	case core.ClassTooLarge:
+		return http.StatusRequestEntityTooLarge
+	case core.ClassConflict:
+		return http.StatusConflict
+	case core.ClassInternal:
+		return http.StatusInternalServerError
+	default:
+		return http.StatusServiceUnavailable
+	}
+}
+
+func reply(w http.ResponseWriter, r core.Result) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status(r))
+	_ = json.NewEncoder(w).Encode(r)
+}
