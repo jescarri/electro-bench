@@ -98,11 +98,11 @@ func (d *Driver) Safe(ctx context.Context) error {
 		}
 	}
 	d.log.setMark()
-	return d.log.flush(ctx)
+	return d.log.flush(ctx, true)
 }
 
 // Flush implements core.Flusher. A line that has only partly arrived is split there.
-func (d *Driver) Flush(ctx context.Context) error { return d.log.flush(ctx) }
+func (d *Driver) Flush(ctx context.Context) error { return d.log.flush(ctx, false) }
 
 // Health implements core.Driver.
 func (d *Driver) Health(context.Context) core.Health {
@@ -362,7 +362,9 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 	defer timer.Stop()
 	var window []byte // the log from start on
 	buf := make([]byte, 32<<10)
-	for timeUp := false; ; {
+	last := int64(-1) // once the time is up: where the log ended then
+	settled := false  // nothing has come for a while
+	for {
 		_, changed, err := d.log.from(nil)
 		if err != nil {
 			return waitOut{}, err
@@ -376,10 +378,12 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 		case <-ctx.Done():
 			return waitOut{}, ctx.Err()
 		case <-timer.C:
-			timeUp = true
+			last = d.log.position()
 		default:
 		}
-		if m := find(re, window, lineEnds && !timeUp); m != nil {
+		settled = settled && n == 0
+		timeUp := last >= 0 && start+int64(len(window)) >= last // what came in time is searched to its end
+		if m := find(re, window, lineEnds && !timeUp && !settled); m != nil {
 			out := waitOut{Matched: true, Match: string(window[m[0]:m[1]]), Position: start + int64(m[0]),
 				Next: start + int64(m[1]), WaitedMS: time.Since(began).Milliseconds()}
 			for i := 2; i < len(m); i += 2 {
@@ -409,13 +413,19 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 			end := start + int64(len(window))
 			return waitOut{Position: end, Next: end, WaitedMS: time.Since(began).Milliseconds()}, nil
 		}
+		var quiet <-chan time.Time
+		if lineEnds && !settled {
+			quiet = time.After(lineIdle)
+		}
 		select {
 		case <-ctx.Done():
 			return waitOut{}, ctx.Err()
 		case <-changed:
 			time.Sleep(5 * time.Millisecond) // at high speeds, search several pieces at once
+		case <-quiet:
+			settled = true // a prompt: the board waits, so this is the end of the line for now
 		case <-timer.C:
-			timeUp = true // look once more, then report
+			last = d.log.position() // look once more, then report
 		}
 	}
 }

@@ -47,8 +47,8 @@ func Hold(o *Operation) { o.NeedsHold = true }
 // Its observation is not repeated on the timeline.
 func Recorded(o *Operation) { o.recorded = true }
 
-// observer marks an operation that watches the run from outside: it does not end with the run, and does not
-// keep the hold while it goes on.
+// observer marks an operation that watches the run until after its end: the end of the run neither stops it nor
+// waits for it.
 func observer(o *Operation) { o.observer = true }
 
 // always marks a changing operation that goes ahead even if the timeline cannot be written, such as letting go of

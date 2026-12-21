@@ -328,7 +328,10 @@ func (c *connection) setBaud(id string, baud int) (int, error) {
 			set = b.Baud
 		}
 		c.mu.Lock()
-		before := c.speed()
+		before := b.Baud
+		if c.baud != 0 {
+			before = c.baud
+		}
 		c.mu.Unlock()
 		if err := p.SetMode(&serial.Mode{BaudRate: set}); err != nil {
 			return core.Fail("baud_not_possible", "The serial adapter does not accept %d baud: %v", set, err)

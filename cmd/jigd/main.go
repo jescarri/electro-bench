@@ -176,17 +176,22 @@ func listen(ctx context.Context, address string, log *slog.Logger) (net.Listener
 	return listenOn(ctx, host, port, log, 2*time.Second, interfaceIPs)
 }
 
+var errNoAddress = errors.New("no address")
+
 // listenOn listens on an interface's IPv4 address, and moves along when the interface gets another one.
 func listenOn(ctx context.Context, name, port string, log *slog.Logger, every time.Duration,
 	addresses func(string) ([]net.IP, error)) (net.Listener, error) {
 	var ip net.IP
 	open := func() (net.Listener, error) {
 		ips, err := addresses(name)
-		if err != nil || slices.ContainsFunc(ips, ip.Equal) {
-			return nil, err
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errNoAddress, err)
 		}
 		if len(ips) == 0 {
-			return nil, fmt.Errorf("%s has no IPv4 address", name)
+			return nil, fmt.Errorf("%w: %s has no IPv4 address", errNoAddress, name)
+		}
+		if slices.ContainsFunc(ips, ip.Equal) {
+			return nil, nil
 		}
 		l, err := net.Listen("tcp", net.JoinHostPort(ips[0].String(), port))
 		if err == nil {
@@ -200,6 +205,7 @@ func listenOn(ctx context.Context, name, port string, log *slog.Logger, every ti
 			ctx, cancel := context.WithCancel(ctx)
 			m := &moving{l: l, cancel: cancel}
 			go func() {
+				told := ""
 				for {
 					select {
 					case <-ctx.Done():
@@ -207,13 +213,24 @@ func listenOn(ctx context.Context, name, port string, log *slog.Logger, every ti
 					case <-time.After(every):
 					}
 					// Without an address, such as while the cable is out, the old listener stays.
-					if l, err := open(); err == nil && l != nil {
+					l, err := open()
+					switch {
+					case err != nil && err.Error() != told:
+						log.Warn("the jig keeps its old address", "interface", name, "reason", err)
+					case l != nil:
 						log.Info("the interface has a new address", "interface", name, "listen", l.Addr().String())
 						m.move(l)
+					}
+					told = ""
+					if err != nil {
+						told = err.Error()
 					}
 				}
 			}()
 			return m, nil
+		}
+		if !errors.Is(err, errNoAddress) {
+			return nil, err // such as a port that is taken
 		}
 		if !told {
 			log.Warn("waiting for the network", "interface", name, "reason", err)

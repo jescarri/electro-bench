@@ -2,9 +2,11 @@ package board_test
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -112,4 +114,110 @@ func TestASpeedTheAdapterCannotReachIsRefused(t *testing.T) {
 		t.Errorf("the port stays at %d", s)
 	}
 	j.Observe("serial.baud", `{"baud":115200}`, nil)
+}
+
+func TestAnEchoedSecretIsNotOnTheTimelineInAnyForm(t *testing.T) {
+	const secret = "hunter2-hunter2"
+	b := newBench(t)
+	mini := b.plug("1-1.1")
+	jig := b.start()
+	connected(t, jig)
+	j := jig.Take()
+	j.Observe("serial.write", `{"secret":"`+secret+`","newline":true}`, nil)
+	mini.print(t, "\xff pass="+secret+"\r\n") // not all text, so its bytes are recorded too
+	mini.print(t, "again hunter2-")
+	j.Observe("serial.wait", `{"pattern":"again hunter2-"}`, nil)
+	j.Observe("serial.write", `{"text":"x"}`, nil) // would split the line in the middle of the secret
+	mini.print(t, "hunter2 end\r\nlast hunter2-hun")
+	j.Observe("serial.wait", `{"pattern":"last hunter2-hun"}`, nil)
+	j.Observe("hold.release", "", nil)
+	saved, _ := filepath.Glob(filepath.Join(jig.DataDir, "runs", "*", "timeline.jsonl"))
+	content, _ := os.ReadFile(saved[0])
+	lines := 0
+	for _, l := range strings.Split(strings.TrimSpace(string(content)), "\n") {
+		var e timelineEvent
+		if err := json.Unmarshal([]byte(l), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Source != "serial" {
+			continue
+		}
+		lines++
+		text, _ := e.Data["text"].(string)
+		coded, _ := e.Data["base64"].(string)
+		raw, _ := base64.StdEncoding.DecodeString(coded)
+		if strings.Contains(text+string(raw), "hun") {
+			t.Errorf("part of the secret is in %s", l)
+		}
+	}
+	if lines != 3 {
+		t.Errorf("%d lines, not 3: %s", lines, content)
+	}
+}
+
+func TestATimeLimitDoesNotHideWhatIsInTheLogAlready(t *testing.T) {
+	b := newBench(t)
+	mini := b.plug("1-1.1")
+	jig := b.start()
+	connected(t, jig)
+	go func() {
+		for range 200 {
+			mini.print(t, strings.Repeat("some output of the board\n", 100))
+		}
+		mini.print(t, "ready\n")
+	}()
+	jig.Observe("serial.wait", `{"pattern":"ready","from":0}`, nil)
+	var w waited
+	jig.Observe("serial.wait", `{"pattern":"ready","from":0,"timeout_ms":1}`, &w)
+	if !w.Matched {
+		t.Fatalf("%+v", w)
+	}
+}
+
+func TestAPromptAtTheEndOfTheOutputIsFoundSoon(t *testing.T) {
+	b := newBench(t)
+	mini := b.plug("1-1.1")
+	jig := b.start()
+	connected(t, jig)
+	mini.print(t, "login: ")
+	began := time.Now()
+	var w waited
+	jig.Observe("serial.wait", `{"pattern":"login: $","from":0,"timeout_ms":20000}`, &w)
+	if took := time.Since(began); !w.Matched || took > 5*time.Second {
+		t.Fatalf("after %v: %+v", took, w)
+	}
+}
+
+func TestChangingTheSpeedWhileTheBoardIsPluggedInAndOut(t *testing.T) {
+	b := newBench(t)
+	b.plug("1-1.1")
+	jig := b.start()
+	connected(t, jig)
+	j := jig.Take()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if r := j.Op("serial.baud", `{"baud":0}`); r.Status == 500 {
+					t.Errorf("%s", r.Body)
+					return
+				}
+			}
+		})
+	}
+	for range 5 {
+		b.unplug("1-1.1")
+		time.Sleep(50 * time.Millisecond)
+		b.plug("1-1.1")
+		time.Sleep(150 * time.Millisecond)
+	}
+	close(stop)
+	wg.Wait()
+	connected(t, jig)
 }

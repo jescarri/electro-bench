@@ -1,6 +1,7 @@
 package board
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -26,6 +27,7 @@ type chunk struct {
 	pos   int64
 	data  []byte
 	at    core.Time     // when it arrived
+	last  bool          // with flush: nothing more will come for this run
 	flush chan struct{} // closed when everything before it is recorded; no data
 }
 
@@ -145,9 +147,21 @@ func (r *recorder) save() {
 	var linePos int64
 	var lineAt core.Time // when its first byte arrived
 	var board string
-	emit := func() {
+	// emit puts the line on the timeline. A line that has not ended is kept back while it ends in the middle of a
+	// secret, unless force is set.
+	emit := func(ended, force bool) {
 		if len(line) == 0 {
 			return
+		}
+		secrets := r.core.Secrets()
+		if n := startOfSecret(line, secrets); n > 0 && !ended {
+			if !force {
+				return
+			}
+			line = append(line[:len(line)-n], core.Redacted...)
+		}
+		for _, s := range secrets {
+			line = bytes.ReplaceAll(line, []byte(s), []byte(core.Redacted))
 		}
 		data := map[string]any{"board": board, "position": linePos, "received_at": lineAt}
 		addText(data, line)
@@ -163,15 +177,15 @@ func (r *recorder) save() {
 		select {
 		case c, ok = <-r.queue:
 			if !ok {
-				emit()
+				emit(false, true)
 				return
 			}
 		case <-idle.C:
-			emit() // a prompt has no line end
+			emit(false, true) // a prompt has no line end
 			continue
 		}
 		if c.flush != nil {
-			emit()
+			emit(false, c.last)
 			close(c.flush)
 			continue
 		}
@@ -185,7 +199,7 @@ func (r *recorder) save() {
 			r.addSegment(segment{run: run, file: file, pos: c.pos, start: offset, size: int64(len(c.data))})
 		}
 		if c.board != board {
-			emit()
+			emit(false, true)
 			board = c.board
 		}
 		for i, b := range c.data {
@@ -196,11 +210,11 @@ func (r *recorder) save() {
 				if n := len(line); n > 0 && line[n-1] == '\r' {
 					line = line[:n-1]
 				}
-				emit()
+				emit(true, true)
 				continue
 			}
 			if line = append(line, b); len(line) >= maxLine {
-				emit()
+				emit(false, len(line) >= 2*maxLine)
 			}
 		}
 		idle.Reset(lineIdle)
@@ -222,11 +236,23 @@ func (r *recorder) addSegment(s segment) {
 	r.segments = append(r.segments, s)
 }
 
-// flush waits until everything received so far is in the run's record.
-func (r *recorder) flush(ctx context.Context) error {
+// startOfSecret returns how many bytes at the end of a line may be the start of a secret.
+func startOfSecret(line []byte, secrets []string) (longest int) {
+	for _, s := range secrets {
+		for n := min(len(s)-1, len(line)); n > longest; n-- {
+			if string(line[len(line)-n:]) == s[:n] {
+				longest = n
+			}
+		}
+	}
+	return longest
+}
+
+// flush waits until everything received so far is in the run's record. last says that the run ends here.
+func (r *recorder) flush(ctx context.Context, last bool) error {
 	done := make(chan struct{})
 	select {
-	case r.queue <- chunk{flush: done}:
+	case r.queue <- chunk{flush: done, last: last}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}

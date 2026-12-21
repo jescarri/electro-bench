@@ -201,3 +201,4 @@ also needs the auto-reset circuit on the FTDI adapter.
 - Go's `httputil.ReverseProxy` sometimes cuts a stream when the jig answers before the proxy has seen the end of the request body. The proxy in the test
   therefore uses `EnableFullDuplex`. Whoever puts a proxy written in Go, such as Caddy, in front of the jig should test this under load.
 - `serial.baud` is refused when the adapter cannot get within 3% of the speed. The CP2102 takes any speed without an error.
+- `serial.wait` with `$` at the end of its pattern takes a line without an end, such as a prompt, once the board has been quiet for 1 second.

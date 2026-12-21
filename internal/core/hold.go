@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,10 +21,11 @@ type run struct {
 	unpin  []func()
 
 	// Guarded by Core.mu.
-	active int       // operations and jobs of the holder still running
-	used   time.Time // when the last one started or ended
-	ending bool
-	job    string // the running job, if any
+	active    int       // operations and jobs of the holder still running
+	observers int       // how many of them only watch
+	used      time.Time // when the last one started or ended
+	ending    bool
+	job       string // the running job, if any
 
 	saveMu sync.Mutex // one save of info at a time
 
@@ -75,6 +77,13 @@ func (c *Core) leave(r *run) {
 	defer c.mu.Unlock()
 	r.active--
 	r.used = c.clock.Now()
+	c.drained.Broadcast()
+}
+
+func (c *Core) watching(r *run, n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r.observers += n
 	c.drained.Broadcast()
 }
 
@@ -231,16 +240,23 @@ func (c *Core) saveRun(r *run) error {
 	return c.store.saveRun(info)
 }
 
-// saveLate saves the ended runs for which the disk had no room at the time.
+// saveLate saves the ended runs and jobs for which the disk had no room at the time.
 func (c *Core) saveLate() {
 	c.mu.Lock()
-	late := c.late
+	late, jobs := c.late, maps.Clone(c.unsaved)
 	c.late = nil
 	c.mu.Unlock()
 	for _, r := range late {
 		if err := c.saveRun(r); err != nil {
 			c.mu.Lock()
 			c.late = append(c.late, r)
+			c.mu.Unlock()
+		}
+	}
+	for id, info := range jobs {
+		if err := c.store.saveJob(info); err == nil {
+			c.mu.Lock()
+			delete(c.unsaved, id)
 			c.mu.Unlock()
 		}
 	}
@@ -261,7 +277,7 @@ func (c *Core) end(r *run, reason string, self int) []safeResult {
 		self = r.active
 		c.drained.Broadcast()
 	})
-	for r.active > self {
+	for r.active-r.observers > self {
 		c.drained.Wait()
 	}
 	c.mu.Unlock()

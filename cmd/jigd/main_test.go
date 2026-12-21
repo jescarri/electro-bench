@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -79,6 +80,20 @@ func TestTheServiceMovesToANewAddress(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("it did not move")
 		}
+	}
+}
+
+func TestAPortThatIsTakenIsAnErrorAtTheStart(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	_, port, _ := net.SplitHostPort(taken.Addr().String())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := listen(ctx, "lo:"+port, slog.Default()); err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v", err)
 	}
 }
 

@@ -166,10 +166,23 @@ func (s *server) runRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+id+`.tar.gz"`)
-	if err := write(w); err != nil {
+	if err := write(&guarded{r.Context(), w}); err != nil {
 		s.Log.Warn("a run record was not sent completely", "run", id, "error", err)
 		panic(http.ErrAbortHandler) // break the connection, so that the client notices
 	}
+}
+
+// guarded stops writing when the request is over, such as when its token is revoked.
+type guarded struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (g *guarded) Write(b []byte) (int, error) {
+	if g.ctx.Err() != nil {
+		return 0, context.Cause(g.ctx)
+	}
+	return g.w.Write(b)
 }
 
 // upload takes a bundle. It is not an operation in the list, because its input is an archive.
@@ -180,7 +193,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		reply(w, s.Core.Refused("bundle.upload", client(r), r.Header.Get(RunHeader), core.TooLarge(limit)))
 		return
 	}
-	body := &patient{r: http.MaxBytesReader(w, r.Body, limit), conn: http.NewResponseController(w)}
+	body := &patient{ctx: r.Context(), r: http.MaxBytesReader(w, r.Body, limit), conn: http.NewResponseController(w)}
 	res := s.Core.Upload(r.Context(), client(r), r.Header.Get(RunHeader), func() io.Reader { return body })
 	_ = body.conn.SetReadDeadline(time.Time{})
 	if !res.OK {
@@ -193,6 +206,7 @@ const uploadStall = 30 * time.Second
 
 // patient reads a body as long as something keeps arriving.
 type patient struct {
+	ctx  context.Context
 	r    io.Reader
 	conn *http.ResponseController
 }
@@ -200,6 +214,9 @@ type patient struct {
 func (p *patient) Read(b []byte) (int, error) {
 	_ = p.conn.SetReadDeadline(time.Now().Add(uploadStall))
 	n, err := p.r.Read(b)
+	if p.ctx.Err() != nil { // the token was revoked, or the client is gone
+		return 0, context.Cause(p.ctx)
+	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		err = core.Fail("upload_stalled", "The upload stopped arriving.")
 	}

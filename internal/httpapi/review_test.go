@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -243,7 +244,8 @@ func (b bell) Operations() []core.Operation {
 func TestAJobThatEndsOnAFullDiskKeepsItsResult(t *testing.T) {
 	disk := &fullDisk{}
 	b := bell{make(chan struct{})}
-	jig := startJig(t, core.Options{OpenFile: disk.open}, b)
+	dir := t.TempDir()
+	jig := startJig(t, core.Options{OpenFile: disk.open, DataDir: dir}, b)
 	id := jig.take().op("bell.ring", "").observed(t)["job"].(string)
 	disk.fill(t)
 	close(b.end)
@@ -255,6 +257,62 @@ func TestAJobThatEndsOnAFullDiskKeepsItsResult(t *testing.T) {
 	}
 	if r := jig.op("job.list", ""); !strings.Contains(r.body, `"state":"succeeded"`) {
 		t.Errorf("job.list: %s", r.body)
+	}
+	// There is room again before the service restarts.
+	disk.empty()
+	jig.stop()
+	again := startJig(t, core.Options{DataDir: dir}, b)
+	if r := again.op("job.status", `{"job":"`+id+`"}`); !strings.Contains(r.body, `"state":"succeeded"`) {
+		t.Errorf("after a restart: %s", r.body)
+	}
+	if r := again.op("run.list", ""); strings.Contains(r.body, "service_crashed") {
+		t.Errorf("after a restart: %s", r.body)
+	}
+}
+
+func TestFollowingTheRunKeepsTheHold(t *testing.T) {
+	clock := newFakeClock()
+	jig := startJig(t, core.Options{Clock: clock}, lamp{})
+	holder := jig.take()
+	<-holder.follow("run.follow", "")
+	clock.advance(time.Hour)
+	time.Sleep(500 * time.Millisecond) // more than two rounds of the expiry check
+	if r := jig.op("hold.take", ""); r.Error.Code != "held" {
+		t.Fatalf("the hold expired: %s", r.body)
+	}
+}
+
+func TestRevokingATokenEndsItsUpload(t *testing.T) {
+	jig := startJig(t, core.Options{}, lamp{}).take()
+	body, w := io.Pipe()
+	req, _ := http.NewRequest(http.MethodPut, jig.url+"/v1/bundles", body)
+	req.Header.Set("Authorization", "Bearer "+jig.token)
+	req.Header.Set("Jig-Run", jig.run)
+	status := make(chan int, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			status <- 0
+			return
+		}
+		_ = resp.Body.Close()
+		status <- resp.StatusCode
+	}()
+	defer func() { _ = w.Close() }()
+	data := good(t, strings.Repeat("x", 100000))
+	_, _ = w.Write(data[:1000])
+	if err := jig.tokens.Revoke("agent"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	go func() { _, _ = w.Write(data[1000:]); _ = w.Close() }()
+	select {
+	case s := <-status:
+		if s != 401 && s != 0 {
+			t.Fatalf("the upload ended with %d", s)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the upload goes on")
 	}
 }
 

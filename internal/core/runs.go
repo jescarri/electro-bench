@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 )
 
 // Event puts something a driver did or saw on the current run's timeline. Without a run it is dropped.
@@ -22,6 +23,23 @@ func (c *Core) Event(source, typ string, data map[string]any) {
 		c.log.Error("an event is missing on the timeline", "source", source, "type", typ, "error", err)
 	}
 }
+
+// Secrets returns the secret values that clients sent during the current run. What a driver reports as text is
+// scrubbed on the timeline; this is for what it reports in another form.
+func (c *Core) Secrets() []string {
+	c.mu.Lock()
+	r := c.run
+	c.mu.Unlock()
+	if r == nil {
+		return nil
+	}
+	r.tl.mu.Lock()
+	defer r.tl.mu.Unlock()
+	return slices.Clone(r.tl.secrets)
+}
+
+// Redacted stands for a secret on the timeline.
+const Redacted = redacted
 
 var recordFile = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 

@@ -169,7 +169,9 @@ func (c *Core) Close() {
 	c.mu.Unlock()
 	if r != nil {
 		c.end(r, "service_stopped", 0)
+		c.saveLate()
 	} else {
+		c.saveLate()
 		c.safeState("service_stop")
 	}
 	for _, d := range slices.Backward(c.drivers) {
@@ -290,10 +292,10 @@ func (c *Core) perform(ctx context.Context, op *Operation, req Request, shown ma
 	run := ""
 	if holder {
 		run = r.info.ID
+		defer c.leave(r)
 		if op.observer {
-			c.leave(r)
-		} else {
-			defer c.leave(r)
+			c.watching(r, 1)
+			defer c.watching(r, -1)
 		}
 	}
 	if op.NeedsHold {
