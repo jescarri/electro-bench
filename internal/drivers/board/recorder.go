@@ -25,6 +25,7 @@ type chunk struct {
 	board string
 	pos   int64
 	data  []byte
+	at    core.Time     // when it arrived
 	flush chan struct{} // closed when everything before it is recorded; no data
 }
 
@@ -68,7 +69,7 @@ func (r *recorder) add(board string, p []byte) {
 	}
 	r.wake()
 	r.mu.Unlock()
-	r.queue <- chunk{board: board, pos: pos, data: data}
+	r.queue <- chunk{board: board, pos: pos, data: data, at: r.core.Now()}
 }
 
 // wake tells everyone waiting to look again. r.mu is held.
@@ -142,12 +143,13 @@ func (r *recorder) save() {
 	defer close(r.done)
 	var line []byte
 	var linePos int64
+	var lineAt core.Time // when its first byte arrived
 	var board string
 	emit := func() {
 		if len(line) == 0 {
 			return
 		}
-		data := map[string]any{"board": board, "position": linePos}
+		data := map[string]any{"board": board, "position": linePos, "received_at": lineAt}
 		addText(data, line)
 		r.core.Event("serial", "line", data)
 		line = line[:0]
@@ -188,7 +190,7 @@ func (r *recorder) save() {
 		}
 		for i, b := range c.data {
 			if len(line) == 0 {
-				linePos = c.pos + int64(i)
+				linePos, lineAt = c.pos+int64(i), c.at
 			}
 			if b == '\n' {
 				if n := len(line); n > 0 && line[n-1] == '\r' {

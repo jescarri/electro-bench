@@ -189,3 +189,12 @@ also needs the auto-reset circuit on the FTDI adapter.
 - The test firmware has two environments, `d1_mini_esp8266` for the connected board and `d1_mini_esp32`. Only the first has run on hardware.
 - One job runs at a time (ticket 05). The jig has one board, and no later ticket needs two jobs at once.
 - After a failed flash the jig also resets the board into its firmware, because esptool leaves it in the bootloader even when nothing was written.
+- `hold.release` is refused with `job_running` while a job runs, so that a release does not cut off a flash.
+- More HTTP codes than planned: 404 for something that does not exist, 413 for an upload over the limit, 500 for a bug in the jig. The CLI exits with 2
+  for 404 and 413, and with 1 for 500.
+- The hold belongs to the token and the run ID together, because every token can read the run ID in `run.list`.
+- A serial line on the timeline says when its first byte arrived (`received_at`). A prompt has no line end, so it goes on the timeline after 1 second or
+  before the next changing operation, whichever comes first. That operation can split a line in two; the raw serial log is not affected.
+- `serial.write` has a `secret` input for passwords (N6). Other text sent to the board is on the timeline (R25) and in the service's log. The raw serial
+  log is never changed, so it holds a password that the firmware prints itself.
+- Small additions: `jig login`, `job.list`, a label for `hold.take`, and `internal/auth/`, which holds the token file.

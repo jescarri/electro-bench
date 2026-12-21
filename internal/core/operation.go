@@ -23,6 +23,7 @@ type Operation struct {
 	Job         bool               `json:"job,omitempty"` // it returns a job at once; job.wait has the result
 
 	recorded bool // see Recorded
+	observer bool // see observer
 	resolved *jsonschema.Resolved
 	run      func(ctx context.Context, call *Call, input json.RawMessage) (any, error)
 	start    func(ctx context.Context, call *Call, input json.RawMessage) (func(context.Context, *Job) (any, error), error)
@@ -44,6 +45,10 @@ func Hold(o *Operation) { o.NeedsHold = true }
 // Recorded marks an operation that only returns what the run's record holds already, such as the serial log.
 // Its observation is not repeated on the timeline.
 func Recorded(o *Operation) { o.recorded = true }
+
+// observer marks an operation that watches the run from outside: it does not end with the run, and does not
+// keep the hold while it goes on.
+func observer(o *Operation) { o.observer = true }
 
 // Op defines an operation. The schemas come from the field types and their json, jsonschema (description),
 // jig:"secret" and enum:"a,b" tags. A field without omitempty is required.

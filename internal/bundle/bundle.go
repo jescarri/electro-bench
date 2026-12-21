@@ -114,7 +114,7 @@ func (m Manifest) Check() error {
 	}
 	for i, im := range m.Images {
 		switch {
-		case im.Offset < 0 || im.Length <= 0 || im.Offset+im.Length > 1<<32 || im.Length > 1<<32:
+		case im.Offset < 0 || im.Offset > 1<<32 || im.Length <= 0 || im.Length > 1<<32 || im.Offset+im.Length > 1<<32:
 			return fmt.Errorf("image %d has offset %d and length %d", i+1, im.Offset, im.Length)
 		case !sha.MatchString(im.SHA256):
 			return fmt.Errorf("image %d has no valid sha256", i+1)

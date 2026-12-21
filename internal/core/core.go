@@ -31,13 +31,19 @@ type Starter interface {
 	Start(ctx context.Context, c *Core) error
 }
 
+// Flusher is a driver that may know more than it has put on the timeline yet. Flush is called before a client's
+// changing operation goes on the timeline, so that what was seen before it also stands before it.
+type Flusher interface {
+	Flush(ctx context.Context) error
+}
+
 // Stopper is a driver that lets go of something when the service stops.
 type Stopper interface{ Stop() error }
 
 // Health says whether a part of the jig is usable, and why not.
 type Health struct {
 	Usable bool           `json:"usable"`
-	Reason string         `json:"reason,omitempty" jsonschema:"why the part is not usable"`
+	Reason string         `json:"reason,omitempty" jsonschema:"why the part, or something in it, is not usable"`
 	Detail map[string]any `json:"detail,omitempty"`
 }
 
@@ -207,6 +213,12 @@ func (c *Core) Operations() []*Operation {
 	return list
 }
 
+// Streams says whether an operation reports many observations while it runs.
+func (c *Core) Streams(operation string) bool {
+	op := c.ops[operation]
+	return op != nil && op.Stream
+}
+
 // Request is one use of an operation.
 type Request struct {
 	Operation string
@@ -228,18 +240,45 @@ func (c *Core) Do(ctx context.Context, req Request, emit func(Result) error) Res
 	shown, secrets, err := op.check(req.Input)
 	if err != nil {
 		// The input is not logged: it may hold a secret under a misspelled name.
-		c.log.Info("operation refused", "operation", op.Name, "client", req.Client, "code", "invalid_input")
-		return Failed(err)
+		return c.Refused(op.Name, req.Client, req.RunID, err)
 	}
 	return c.perform(ctx, op, req, shown, secrets, func(ctx context.Context, run string) (any, error) {
 		return c.invoke(ctx, op, req, run, secrets, emit)
 	})
 }
 
+// Refused records a request that was refused before it could start, without its input. For the holder it renews
+// the hold like any other operation.
+func (c *Core) Refused(operation, client, runID string, why error) Result {
+	e := asError(why)
+	if r, holder, err := c.enter(&Operation{}, client, runID); err == nil && holder {
+		defer c.leave(r)
+	}
+	c.log.Info("operation refused", "operation", operation, "client", client, "code", e.Code)
+	c.Event("core", "refused", map[string]any{"operation": operation, "client": client, "code": e.Code})
+	return Failed(e)
+}
+
+// flush lets the drivers bring the timeline up to date. A slow one does not hold up the operation for long.
+func (c *Core) flush(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	for _, d := range c.drivers {
+		if f, ok := d.(Flusher); ok {
+			if err := f.Flush(ctx); err != nil {
+				c.log.Warn("the timeline may be out of order", "driver", d.Name(), "error", err)
+			}
+		}
+	}
+}
+
+// Now is the time on the clock that the timeline uses.
+func (c *Core) Now() Time { return Time{c.clock.Now()} }
+
 // perform admits an operation, puts it and its result on the timeline, and runs do in between.
 func (c *Core) perform(ctx context.Context, op *Operation, req Request, shown map[string]any, secrets []string,
 	do func(ctx context.Context, run string) (any, error)) Result {
-	r, holder, err := c.enter(op, req.RunID)
+	r, holder, err := c.enter(op, req.Client, req.RunID)
 	if err != nil {
 		e := asError(err)
 		c.log.Info("operation refused", "operation", op.Name, "client", req.Client, "code", e.Code)
@@ -249,7 +288,14 @@ func (c *Core) perform(ctx context.Context, op *Operation, req Request, shown ma
 	run := ""
 	if holder {
 		run = r.info.ID
-		defer c.leave(r)
+		if op.observer {
+			c.leave(r)
+		} else {
+			defer c.leave(r)
+		}
+	}
+	if op.NeedsHold {
+		c.flush(ctx)
 	}
 	c.log.Info("operation", "operation", op.Name, "client", req.Client, "input", shown)
 	finish, err := c.note(r, holder, op, req.Client, shown, secrets)
@@ -263,7 +309,7 @@ func (c *Core) perform(ctx context.Context, op *Operation, req Request, shown ma
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	defer context.AfterFunc(c.ctx, func() { cancel(context.Cause(c.ctx)) })()
-	if holder {
+	if holder && !op.observer {
 		defer context.AfterFunc(r.ctx, func() { cancel(context.Cause(r.ctx)) })()
 	}
 	observed, err := do(ctx, run)
@@ -362,6 +408,6 @@ func (c *Core) operations() []Operation {
 		Op("job.status", "Report the state of a job.", c.jobStatus),
 		Op("job.wait", "Wait until a job ends, and return its result or its error.", c.jobWait),
 		Op("job.list", "List the last jobs, oldest first.", c.listJobs),
-		StreamOp("run.follow", "Follow a run's timeline live, until the run ends.", c.followTimeline),
+		StreamOp("run.follow", "Follow a run's timeline live, until the run ends.", c.followTimeline, observer),
 	}
 }

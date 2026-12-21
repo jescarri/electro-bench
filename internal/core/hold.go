@@ -12,6 +12,7 @@ import (
 // run is the current run: the period in which one client holds the jig.
 type run struct {
 	info   RunInfo
+	client string // name of the token that took the jig
 	tl     *timeline
 	ctx    context.Context
 	cancel context.CancelCauseFunc
@@ -26,6 +27,10 @@ type run struct {
 	filesMu sync.Mutex
 	files   map[string]*os.File
 }
+
+// heldBy says whether a client holds the jig. The run ID alone does not prove it, because everyone can see it;
+// the token alone does not either, because two agents may share one.
+func (r *run) heldBy(client, runID string) bool { return r.client == client && r.info.ID == runID }
 
 func (c *Core) expiresAt(r *run) Time {
 	if r.active > 0 {
@@ -44,14 +49,14 @@ var (
 )
 
 // enter admits an operation. For the holder it renews the hold, until leave is called.
-func (c *Core) enter(op *Operation, runID string) (r *run, holder bool, err error) {
+func (c *Core) enter(op *Operation, client, runID string) (r *run, holder bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stopping {
 		return nil, false, errStopping
 	}
 	r = c.run
-	holder = r != nil && runID == r.info.ID && !r.ending && !c.expired(r)
+	holder = r != nil && r.heldBy(client, runID) && !r.ending && !c.expired(r)
 	if op.NeedsHold && !holder {
 		return nil, false, c.refusal(runID)
 	}
@@ -166,7 +171,7 @@ func (c *Core) take(_ context.Context, call *Call, in takeIn) (takeOut, error) {
 	if in.Label != "" {
 		holder += " (" + in.Label + ")"
 	}
-	r, err := c.newRun(holder)
+	r, err := c.newRun(call.Client, holder)
 	if err != nil {
 		return takeOut{}, err
 	}
@@ -183,9 +188,9 @@ func (c *Core) take(_ context.Context, call *Call, in takeIn) (takeOut, error) {
 		IdleSeconds: int(c.opts.IdleTimeout / time.Second), SafeState: safe}, nil
 }
 
-func (c *Core) newRun(holder string) (*run, error) {
+func (c *Core) newRun(client, holder string) (*run, error) {
 	now := Time{c.clock.Now()}
-	r := &run{files: map[string]*os.File{},
+	r := &run{client: client, files: map[string]*os.File{},
 		info: RunInfo{ID: newID(now.Time), Holder: holder, Started: now, Bundles: []string{}, Version: c.opts.Version}}
 	dir := c.store.runDir(r.info.ID)
 	r.unpin = append(r.unpin, c.store.pin(dir))
@@ -263,7 +268,7 @@ func (c *Core) release(_ context.Context, call *Call, _ noInput) (releaseOut, er
 	defer c.life.Unlock()
 	c.mu.Lock()
 	r := c.run
-	if r == nil || r.ending || r.info.ID != call.RunID { // two releases at once
+	if r == nil || r.ending || !r.heldBy(call.Client, call.RunID) { // two releases at once
 		c.mu.Unlock()
 		return releaseOut{}, errRunEnded
 	}
@@ -278,7 +283,7 @@ func (c *Core) release(_ context.Context, call *Call, _ noInput) (releaseOut, er
 
 type holdStatus struct {
 	Held      bool   `json:"held"`
-	Yours     bool   `json:"yours" jsonschema:"whether the run ID sent with this request holds the jig"`
+	Yours     bool   `json:"yours" jsonschema:"whether the token and run ID sent with this request hold the jig"`
 	Holder    string `json:"holder,omitempty"`
 	Since     *Time  `json:"since,omitempty"`
 	ExpiresAt *Time  `json:"expires_at,omitempty"`
@@ -292,7 +297,7 @@ func (c *Core) holdStatus(_ context.Context, call *Call, _ noInput) (holdStatus,
 		return holdStatus{}, nil
 	}
 	at := c.expiresAt(r)
-	return holdStatus{Held: true, Yours: call.RunID == r.info.ID, Holder: r.info.Holder, Since: &r.info.Started, ExpiresAt: &at}, nil
+	return holdStatus{Held: true, Yours: r.heldBy(call.Client, call.RunID), Holder: r.info.Holder, Since: &r.info.Started, ExpiresAt: &at}, nil
 }
 
 // watchExpiry ends the run when its hold expires, and keeps the disk below its limit.

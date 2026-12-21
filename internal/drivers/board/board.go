@@ -98,6 +98,9 @@ func (d *Driver) Safe(ctx context.Context) error {
 	return d.log.flush(ctx)
 }
 
+// Flush implements core.Flusher. A line that has only partly arrived is split there.
+func (d *Driver) Flush(ctx context.Context) error { return d.log.flush(ctx) }
+
 // Health implements core.Driver.
 func (d *Driver) Health(context.Context) core.Health {
 	if len(d.opts.Boards) == 0 {
@@ -109,11 +112,11 @@ func (d *Driver) Health(context.Context) core.Health {
 	}
 	d.conn.mu.Lock()
 	defer d.conn.mu.Unlock()
-	flash := "ready"
+	limited := ""
 	if err := d.haveEsptool(); err != nil {
-		flash = err.Reason
+		limited = err.Reason
 	}
-	return core.Health{Usable: true, Detail: map[string]any{"flash": flash, "board": b.ID, "chip": b.Chip, "port": d.conn.usb.Dev,
+	return core.Health{Usable: true, Reason: limited, Detail: map[string]any{"board": b.ID, "chip": b.Chip, "port": d.conn.usb.Dev,
 		"usb_path": d.conn.usb.Path, "baud": d.conn.speed()}}
 }
 
@@ -176,6 +179,7 @@ type writeIn struct {
 	Board  string `json:"board,omitempty" jsonschema:"board ID; default the connected board"`
 	Text   string `json:"text,omitempty" jsonschema:"text to send as it is; no line end is added unless newline is set"`
 	Base64 string `json:"base64,omitempty" jsonschema:"bytes to send, instead of text"`
+	Secret string `json:"secret,omitempty" jig:"secret" jsonschema:"text to send, instead of text, that is kept out of the log and the timeline; if the board prints it, the raw serial log still has it"`
 	Line   bool   `json:"newline,omitempty" jsonschema:"send a line feed after it"`
 }
 
@@ -402,11 +406,17 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 }
 
 func (d *Driver) write(_ context.Context, _ *core.Call, in writeIn) (writeOut, error) {
-	b := []byte(in.Text)
-	if in.Base64 != "" {
-		if in.Text != "" {
-			return writeOut{}, core.BadInput("Give text or base64, not both.")
+	given := 0
+	for _, s := range []string{in.Text, in.Base64, in.Secret} {
+		if s != "" {
+			given++
 		}
+	}
+	if given > 1 {
+		return writeOut{}, core.BadInput("Give only one of text, base64 and secret.")
+	}
+	b := []byte(in.Text + in.Secret)
+	if in.Base64 != "" {
 		var err error
 		if b, err = base64.StdEncoding.DecodeString(in.Base64); err != nil {
 			return writeOut{}, core.BadInput("base64: %v", err)

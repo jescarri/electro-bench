@@ -111,7 +111,10 @@ func (s *server) operate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := &stream{w: w}
-	stop := out.beat(s.Heartbeat)
+	stop := func() {}
+	if s.Core.Streams(r.PathValue("name")) {
+		stop = out.beat(s.Heartbeat)
+	}
 	res := s.Core.Do(r.Context(), core.Request{
 		Operation: r.PathValue("name"), Input: input, Client: client(r), RunID: r.Header.Get(RunHeader),
 	}, out.write)
@@ -147,7 +150,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	limit := s.Core.UploadLimit()
 	if r.ContentLength > limit {
 		w.Header().Set("Connection", "close")
-		reply(w, core.Failed(core.TooLarge(limit)))
+		reply(w, s.Core.Refused("bundle.upload", client(r), r.Header.Get(RunHeader), core.TooLarge(limit)))
 		return
 	}
 	body := &patient{r: http.MaxBytesReader(w, r.Body, limit), conn: http.NewResponseController(w)}
@@ -224,7 +227,8 @@ func (s *stream) line(v any) error {
 	return http.NewResponseController(s.w).Flush()
 }
 
-// beat sends a heartbeat line while a started stream has nothing to say.
+// beat sends a heartbeat line at every interval, also before the first observation: it shows the client and
+// any proxy that the jig still listens.
 func (s *stream) beat(every time.Duration) (stop func()) {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -237,9 +241,7 @@ func (s *stream) beat(every time.Duration) (stop func()) {
 				return
 			case <-t.C:
 				s.mu.Lock()
-				if s.started {
-					_ = s.line(map[string]bool{"heartbeat": true})
-				}
+				_ = s.line(map[string]bool{"heartbeat": true})
 				s.mu.Unlock()
 			}
 		}

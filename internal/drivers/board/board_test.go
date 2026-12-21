@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,11 @@ func TestLinesAreOnTheTimeline(t *testing.T) {
 			t.Fatalf("no three lines after 5 s: %s", body)
 		}
 	}
+	at := regexp.MustCompile(`"received_at":"[^"]+Z",`)
+	if n := len(at.FindAllString(body, -1)); n != 3 {
+		t.Errorf("%d of 3 lines say when they arrived: %s", n, body)
+	}
+	body = at.ReplaceAllString(body, "")
 	for _, want := range []string{
 		`{"board":"mini","position":0,"text":"hello"}`,
 		`{"base64":"YmFkIP8gYnl0ZQ==","board":"mini","position":7,`,
