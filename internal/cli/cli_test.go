@@ -47,6 +47,9 @@ func (horn) Operations() []core.Operation {
 			return func(_ context.Context, j *core.Job) (hornIn, error) {
 				j.Progress("play", 50)
 				time.Sleep(50 * time.Millisecond)
+				if in.Outcome == "long" {
+					time.Sleep(time.Second)
+				}
 				if in.Outcome == "fail" {
 					return in, core.Fail("horn_blocked", "a sock is in the horn")
 				}
@@ -257,5 +260,11 @@ func TestWaitForAJobPrintsOnlyItsResult(t *testing.T) {
 	exit, out = b.jig("", "horn", "solo", "--volume", "6", "--outcome", "fail", "--wait")
 	if exit != 1 || strings.Count(out, "\n") != 1 || !strings.Contains(out, `"code":"horn_blocked"`) {
 		t.Fatalf("a failed job: exit %d, %s", exit, out)
+	}
+	if exit, out = b.jig("", "horn", "solo", "--volume", "1", "--outcome", "long"); exit != 0 {
+		t.Fatalf("exit %d, %s", exit, out)
+	}
+	if exit, out = b.jig("", "horn", "solo", "--volume", "2"); exit != 4 || !strings.Contains(out, `"code":"job_running"`) {
+		t.Fatalf("a second job at the same time: exit %d, %s", exit, out)
 	}
 }

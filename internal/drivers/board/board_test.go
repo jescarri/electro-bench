@@ -157,13 +157,19 @@ func TestLinesAreOnTheTimeline(t *testing.T) {
 	mini := b.plug("1-1.1")
 	jig := b.start()
 	connected(t, jig)
-	holder := jig.Take()
+	jig.Take()
 	mini.print(t, "hello\r\nbad \xff byte\r\nprompt> ")
+	events, stop := jig.Stream("run.follow", "")
+	defer stop()
 	var body string
-	jigtest.Eventually(t, "three lines", func() bool {
-		body = holder.Op("run.timeline", "").Body
-		return strings.Count(body, `"source":"serial","type":"line"`) >= 3
-	})
+	for timeout := time.After(5 * time.Second); strings.Count(body, `"source":"serial","type":"line"`) < 3; {
+		select {
+		case e := <-events:
+			body += e + "\n"
+		case <-timeout:
+			t.Fatalf("no three lines after 5 s: %s", body)
+		}
+	}
 	for _, want := range []string{
 		`{"board":"mini","position":0,"text":"hello"}`,
 		`{"base64":"YmFkIP8gYnl0ZQ==","board":"mini","position":7,`,
