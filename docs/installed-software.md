@@ -18,5 +18,9 @@ No system package was installed and no system file was changed. `jig login` save
 
 | Name | Version | Source | Why | What it changed | Remove |
 | --- | --- | --- | --- | --- | --- |
-| jigd | this repo | `make deploy` | The jig's service | `/opt/jig/`, `/var/lib/jig/`, a transient systemd unit `jigd` that does not start on boot | `systemctl stop jigd`, delete both folders |
+| jigd | this repo | `make deploy` | The jig's service | `/opt/jig/`, `/etc/jig/bench.yaml`, `/var/lib/jig/`, `/run/systemd/system/jigd.service` (gone after a reboot) | `systemctl stop jigd`, delete the unit and the three folders |
 | esptool | 5.7.0, arm64 | GitHub release, SHA-256 pinned in `deploy/fetch-esptool.sh` | Flashes the board (ticket 05) | `/opt/jig/esptool-5.7.0/`, link `/opt/jig/esptool` | delete them |
+
+`/home/jescarri/esp8266-flash-backup/` holds the first 4 MB of the connected board's flash as it was before this project wrote to it (its old firmware
+uses no more; reading above 4 MB fails). It may contain WiFi credentials, so only its owner can read it. To restore it:
+`esptool --port /dev/ttyUSB0 write-flash 0 c8c9a33b1970-first-4MB.bin`.

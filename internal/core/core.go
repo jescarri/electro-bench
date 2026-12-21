@@ -263,7 +263,11 @@ func (c *Core) Do(ctx context.Context, req Request, emit func(Result) error) Res
 		res.Run = run
 		return res
 	}
-	finish(map[string]any{"ok": true, "observed": brief(observed)})
+	result := map[string]any{"ok": true}
+	if !op.recorded && observed != nil {
+		result["observed"] = brief(observed)
+	}
+	finish(result)
 	if t, ok := observed.(takeOut); ok {
 		run = t.Run
 	}
@@ -329,8 +333,8 @@ func (c *Core) operations() []Operation {
 		Op("hold.take", "Take the jig for yourself and start a run. Brings the jig to its safe state first.", c.take),
 		Op("hold.release", "End your run, bring the jig to its safe state and save the run's record.", c.release, Hold),
 		Op("hold.status", "Report who holds the jig and until when.", c.holdStatus),
-		Op("run.list", "List the saved runs, oldest first.", c.listRuns),
-		Op("run.timeline", "Read events of a run's timeline.", c.readTimeline),
+		Op("run.list", "List the saved runs, oldest first.", c.listRuns, Recorded),
+		Op("run.timeline", "Read events of a run's timeline.", c.readTimeline, Recorded),
 		StreamOp("run.follow", "Follow a run's timeline live, until the run ends.", c.followTimeline),
 	}
 }

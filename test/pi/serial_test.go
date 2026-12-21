@@ -1,0 +1,209 @@
+//go:build pi
+
+package pi
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jescarri/electro-bench/internal/drivers/board"
+)
+
+// firstLine is what the boot ROM of every ESP chip prints first.
+const firstLine = `^\s*(ets [A-Z][a-z]{2} +\d+ \d{4}|ESP-ROM:)`
+
+type status struct {
+	Board, Chip string
+	Baud        int
+	Position    int64
+}
+
+type waited struct {
+	Matched        bool
+	Match          string
+	Position, Next int64
+	WaitedMS       int64 `json:"waited_ms"`
+}
+
+func TestEveryResetLogsTheFirstBootLine(t *testing.T) {
+	j := hold(t)
+	for i := range 20 {
+		mode := []string{"firmware", "bootloader"}[i%2]
+		var reset struct{ Position int64 }
+		j.Observe("board.reset", `{"mode":"`+mode+`"}`, &reset)
+		var w waited
+		j.Observe("serial.wait", fmt.Sprintf(`{"pattern":%q,"from":%d,"timeout_ms":3000}`, firstLine, reset.Position), &w)
+		if !w.Matched || w.Position-reset.Position > 16 { // a few bytes of noise are possible, no more
+			var log struct{ Text string }
+			j.Observe("serial.read", fmt.Sprintf(`{"from":%d}`, reset.Position), &log)
+			t.Fatalf("reset %d into %s: %+v in %q", i+1, mode, w, log.Text)
+		}
+		// Chips in the bootloader say so: boot mode 1 on an ESP8266, "waiting for download" on the others.
+		var boot waited
+		j.Observe("serial.wait", fmt.Sprintf(`{"pattern":"boot mode:\\(1,|waiting for download","from":%d,"timeout_ms":300}`, reset.Position), &boot)
+		if boot.Matched != (mode == "bootloader") {
+			t.Fatalf("reset %d into %s: in the bootloader=%v", i+1, mode, boot.Matched)
+		}
+	}
+}
+
+func TestOpeningThePortDoesNotResetTheBoard(t *testing.T) {
+	j := connect(t)
+	var s status
+	j.Observe("board.status", "", &s)
+	var health struct {
+		Parts []struct{ Detail struct{ Port string } }
+	}
+	j.Observe("health", "", &health)
+	dev := health.Parts[1].Detail.Port
+	quietBoard(t, j.Take().Run)
+
+	command(t, "systemctl", "stop", "jigd")
+	defer func() { restart(t, j) }()
+	for i := range 50 {
+		p, err := board.OpenPort(dev, s.Baud)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 4096)
+		got := 0
+		for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); {
+			n, err := p.Read(buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got += n
+		}
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got > 0 {
+			t.Fatalf("open %d: the board printed %d bytes, starting with %.80q", i+1, got, buf[:min(got, len(buf))])
+		}
+	}
+}
+
+// quietBoard resets the board and waits until it has nothing more to say, so that any later output means a
+// reset. It releases the jig.
+func quietBoard(t *testing.T, run string) {
+	t.Helper()
+	j := connect(t)
+	j.Run = run
+	j.Observe("board.reset", "", nil)
+	var before, after status
+	for {
+		j.Observe("board.status", "", &before)
+		time.Sleep(1500 * time.Millisecond)
+		j.Observe("board.status", "", &after)
+		if before.Position == after.Position {
+			break
+		}
+	}
+	j.Observe("hold.release", "", nil)
+}
+
+func TestRestartingTheServiceDoesNotResetTheBoard(t *testing.T) {
+	j := connect(t)
+	quietBoard(t, j.Take().Run)
+	for i := range 10 {
+		restart(t, j)
+		time.Sleep(500 * time.Millisecond)
+		var s status
+		j.Observe("board.status", "", &s)
+		if s.Position != 0 { // the log is empty when the service starts
+			var log struct{ Text string }
+			j.Observe("serial.read", `{"from":0}`, &log)
+			t.Fatalf("restart %d: the board printed %q", i+1, log.Text)
+		}
+	}
+	// Prove that a reset would have been seen.
+	h := j.Take()
+	h.Observe("board.reset", "", nil)
+	var w waited
+	h.Observe("serial.wait", fmt.Sprintf(`{"pattern":%q}`, firstLine), &w)
+	h.Observe("hold.release", "", nil)
+	if !w.Matched {
+		t.Fatal("no output after a real reset")
+	}
+}
+
+func TestReplugging(t *testing.T) {
+	j := hold(t)
+	var health struct {
+		Parts []struct {
+			Detail struct {
+				Port string
+				Path string `json:"usb_path"`
+			}
+		}
+	}
+	j.Observe("health", "", &health)
+	path := health.Parts[1].Detail.Path
+	if path == "" || !strings.HasPrefix(path, "1-") {
+		t.Fatalf("no USB path in %+v", health)
+	}
+	write := func(file string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join("/sys/bus/usb/drivers/usb", file), []byte(path), 0o200); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("unbind")
+	bound := false
+	defer func() {
+		if !bound {
+			write("bind")
+		}
+	}()
+	time.Sleep(1200 * time.Millisecond)
+	if r := j.Op("board.reset", ""); r.Status != 503 || r.Error.Code != "board_not_connected" {
+		t.Errorf("unplugged: %d %s", r.Status, r.Body)
+	}
+	if r := j.Op("health", ""); !strings.Contains(r.Body, `"name":"board","usable":false`) {
+		t.Errorf("unplugged: %s", r.Body)
+	}
+	write("bind")
+	bound = true
+	ready(t, j)
+	j.Observe("board.reset", "", nil)
+	var w waited
+	j.Observe("serial.wait", fmt.Sprintf(`{"pattern":%q}`, firstLine), &w)
+	if !w.Matched {
+		t.Error("no boot line after plugging in again")
+	}
+}
+
+// The adapter on this bench replays old data when the board printed while the port was closed. The log must
+// hold only what the board really sent.
+func TestOutputWhileThePortWasClosedIsNotReplayed(t *testing.T) {
+	j := connect(t)
+	var s status
+	j.Observe("board.status", "", &s)
+	var health struct {
+		Parts []struct{ Detail struct{ Port string } }
+	}
+	j.Observe("health", "", &health)
+	command(t, "systemctl", "stop", "jigd")
+	defer func() {
+		restart(t, j)
+		time.Sleep(time.Second)
+		j.Observe("board.status", "", &s)
+		if s.Position != 0 {
+			t.Errorf("the log has %d bytes, but the board was silent", s.Position)
+		}
+	}()
+	p, err := board.OpenPort(health.Parts[1].Detail.Port, s.Baud)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = p.SetRTS(true)
+	time.Sleep(100 * time.Millisecond)
+	_ = p.SetRTS(false)
+	time.Sleep(20 * time.Millisecond)
+	_ = p.Close()
+	time.Sleep(1500 * time.Millisecond) // the board boots and prints meanwhile
+}

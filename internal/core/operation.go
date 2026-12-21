@@ -21,6 +21,7 @@ type Operation struct {
 	NeedsHold   bool               `json:"needs_hold"`
 	Stream      bool               `json:"stream,omitempty"`
 
+	recorded bool // see Recorded
 	resolved *jsonschema.Resolved
 	run      func(ctx context.Context, call *Call, input json.RawMessage) (any, error)
 	stream   func(ctx context.Context, call *Call, input json.RawMessage, out *Stream) error
@@ -37,6 +38,10 @@ type Need func(*Operation)
 
 // Hold marks an operation that changes something, so only the client holding the jig may use it.
 func Hold(o *Operation) { o.NeedsHold = true }
+
+// Recorded marks an operation that only returns what the run's record holds already, such as the serial log.
+// Its observation is not repeated on the timeline.
+func Recorded(o *Operation) { o.recorded = true }
 
 // Op defines an operation. The schemas come from the field types and their json, jsonschema (description),
 // jig:"secret" and enum:"a,b" tags. A field without omitempty is required.

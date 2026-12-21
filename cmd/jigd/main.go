@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/jescarri/electro-bench/internal/auth"
+	"github.com/jescarri/electro-bench/internal/benchconfig"
 	"github.com/jescarri/electro-bench/internal/core"
 	"github.com/jescarri/electro-bench/internal/drivers"
 	"github.com/jescarri/electro-bench/internal/httpapi"
@@ -36,9 +37,9 @@ const usage = `jigd: the jig's service
 `
 
 type config struct {
-	listen, data string
-	idle         time.Duration
-	diskLimit    size
+	listen, data, bench string
+	idle                time.Duration
+	diskLimit           size
 }
 
 // size is a number of bytes, written like 64MB.
@@ -81,6 +82,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage+"Flags:\n"+fs.FlagUsages()) }
 	fs.StringVar(&cfg.listen, "listen", "eth0:8080", "address to listen on: <interface or IP address>:<port>")
 	fs.StringVar(&cfg.data, "data", "/var/lib/jig", "folder for tokens, bundles, runs and jobs")
+	fs.StringVar(&cfg.bench, "bench", "/etc/jig/bench.yaml", "bench config: the known boards and their wiring")
 	fs.DurationVar(&cfg.idle, "idle", 10*time.Minute, "a hold without operations expires after this time")
 	fs.Var(&cfg.diskLimit, "disk-limit", "old runs and bundles are deleted above this size")
 	if err := fs.Parse(args); err != nil {
@@ -116,9 +118,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 func serve(ctx context.Context, cfg config, tokens auth.Store) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	bench, err := benchconfig.Load(cfg.bench)
+	if err != nil {
+		return err
+	}
 	c, err := core.New(core.Options{
 		Log: log, Version: version, DataDir: cfg.data, IdleTimeout: cfg.idle, DiskLimit: int64(cfg.diskLimit),
-	}, drivers.All()...)
+	}, drivers.All(bench)...)
 	if err != nil {
 		return err
 	}

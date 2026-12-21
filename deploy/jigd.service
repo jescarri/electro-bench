@@ -1,0 +1,18 @@
+[Unit]
+Description=ESP32 development jig
+After=network-online.target
+Wants=network-online.target
+# Never give up restarting: nobody is at the bench to start it by hand.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/opt/jig/jigd serve
+StateDirectory=jig
+StateDirectoryMode=0700
+Restart=always
+RestartSec=1
+# Everything the service started dies with it.
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

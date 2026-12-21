@@ -177,3 +177,9 @@ also needs the auto-reset circuit on the FTDI adapter.
   output and the stub esptool only. Tickets 11, 12, 14 and 16 need a real ESP32, because an ESP8266 has no Bluetooth.
 - Tickets 01 to 05 are built on one branch and merged by one MR, at Jesus's request.
 - `deploy/fetch-esptool.sh` runs from `make deploy` (ticket 01) on, so the bench can be checked before ticket 05.
+- **The CP2102 replays old data** (ticket 03). When the board prints while the port is closed, this adapter sends its last packet again and again
+  after the port opens, at about 315 KB/s, until the board prints something new. More bytes than the line can carry are therefore treated as a
+  replay: the driver drops them, resets the adapter over USB, which does not reset the board, and notes it on the timeline. What the adapter
+  delivers in the first 20 ms after opening is dropped too, because it was received before the port was open.
+- `make deploy` installs a systemd unit in `/run`, not a transient one, because the hardware tests stop and restart the service.
+- `internal/jigtest/` is new: it runs the service with fake drivers for the tests of every driver package and of `test/pi`.
