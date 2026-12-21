@@ -62,6 +62,9 @@ type Driver struct {
 	ap        *accessPoint
 	station   *station
 	lastError *core.Error // why the WiFi went off by itself
+
+	watchers map[int]func() // see OnAccessPointEnd
+	nextID   int
 }
 
 // New returns the driver.
@@ -122,6 +125,7 @@ func (*Driver) Name() string { return "wifi" }
 func (d *Driver) Start(ctx context.Context, c *core.Core) error {
 	d.core = c
 	d.ctx, d.quit = context.WithCancel(context.WithoutCancel(ctx))
+	c.Offer(core.AccessPoint(d))
 	if d.opts.ProxyListen != "" {
 		if d.opts.Tokens == nil {
 			return errors.New("the web proxy needs Tokens")
@@ -206,7 +210,45 @@ func (d *Driver) off(ctx context.Context, why string) error {
 	if mode != modeOff {
 		d.event("off", map[string]any{"mode": mode, "why": why})
 	}
+	if mode == modeAP {
+		d.mu.Lock()
+		var tell []func()
+		for _, f := range d.watchers {
+			tell = append(tell, f)
+		}
+		d.mu.Unlock()
+		for _, f := range tell {
+			go f()
+		}
+	}
 	return err
+}
+
+// AccessPoint implements core.AccessPoint.
+func (d *Driver) AccessPoint() (netip.Addr, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ap == nil {
+		return netip.Addr{}, refuse(d.mode, modeAP)
+	}
+	return d.ap.address, nil
+}
+
+// OnAccessPointEnd implements core.AccessPoint.
+func (d *Driver) OnAccessPointEnd(f func()) func() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.watchers == nil {
+		d.watchers = map[int]func(){}
+	}
+	d.nextID++
+	id := d.nextID
+	d.watchers[id] = f
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		delete(d.watchers, id)
+	}
 }
 
 // restoreNetwork removes what the modes changed in the Pi's network, also after a crash of the service.
@@ -238,8 +280,14 @@ func (d *Driver) restoreNetwork(ctx context.Context) error {
 
 // refuse is the answer to a request that does not fit the current mode.
 func refuse(mode, want string) *core.Error {
-	return core.Refuse("wifi_mode", false, "The WiFi is in mode %s; this needs mode %s. Turn it off first with wifi.off.", mode, want).
-		With("mode", mode)
+	next := "Turn it off first with wifi.off."
+	switch {
+	case mode == modeOff && want == modeAP:
+		next = "Start an access point with wifi.ap-start."
+	case mode == modeOff:
+		next = "Start one with wifi.ap-start or wifi.join."
+	}
+	return core.Refuse("wifi_mode", false, "The WiFi is in mode %s; this needs mode %s. %s", mode, want, next).With("mode", mode)
 }
 
 // prepare makes the folder for the programs' configuration. Only root can list it; files that hold no secret

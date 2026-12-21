@@ -40,7 +40,7 @@ const usage = `jigd: the jig's service
 type config struct {
 	listen, data, bench, esptool string
 	wifi, uplink, wifiNetwork    string
-	proxy                        string
+	proxy, mqtt                  string
 	idle                         time.Duration
 	diskLimit                    size
 	uploadLimit                  size
@@ -89,6 +89,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fs.StringVar(&cfg.bench, "bench", "/etc/jig/bench.yaml", "bench config: the known boards and their wiring")
 	fs.StringVar(&cfg.esptool, "esptool", "/opt/jig/esptool", "path of esptool")
 	fs.StringVar(&cfg.proxy, "proxy-listen", "eth0:8081", "address of the web proxy to the board: <interface or IP address>:<port>")
+	fs.StringVar(&cfg.mqtt, "mqtt-listen", "eth0:1883", "the agent's side of the MQTT broker: <interface or IP address>:<port>")
 	fs.StringVar(&cfg.wifi, "wifi", "wlan0", "interface of the test WiFi")
 	fs.StringVar(&cfg.uplink, "uplink", "eth0", "interface of the Ethernet side, for internet access on the test WiFi")
 	fs.StringVar(&cfg.wifiNetwork, "wifi-network", "192.168.50.0/24", "IPv4 network of the jig's access point, /16 to /28")
@@ -140,7 +141,7 @@ func serve(ctx context.Context, cfg config, tokens auth.Store) error {
 		Log: log, Version: version, DataDir: cfg.data, IdleTimeout: cfg.idle, DiskLimit: int64(cfg.diskLimit),
 		UploadLimit: int64(cfg.uploadLimit),
 	}, drivers.All(drivers.Config{Bench: bench, Esptool: cfg.esptool, WiFi: cfg.wifi, Uplink: cfg.uplink, WiFiNetwork: network,
-		ProxyListen: cfg.proxy, Tokens: tokens, Log: log})...)
+		ProxyListen: cfg.proxy, MQTTListen: cfg.mqtt, Tokens: tokens, Log: log})...)
 	if err != nil {
 		return err
 	}

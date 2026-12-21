@@ -8,6 +8,7 @@ import (
 	"github.com/jescarri/electro-bench/internal/benchconfig"
 	"github.com/jescarri/electro-bench/internal/core"
 	"github.com/jescarri/electro-bench/internal/drivers/board"
+	"github.com/jescarri/electro-bench/internal/drivers/mqtt"
 	"github.com/jescarri/electro-bench/internal/drivers/wifi"
 )
 
@@ -19,6 +20,7 @@ type Config struct {
 	Uplink      string       // the Ethernet side
 	WiFiNetwork netip.Prefix // of the access point
 	ProxyListen string       // address of the web proxy
+	MQTTListen  string       // the agent's side of the broker
 	Tokens      wifi.Tokens
 	Log         *slog.Logger
 }
@@ -29,5 +31,6 @@ func All(cfg Config) []core.Driver {
 		board.New(board.Options{Boards: cfg.Bench.Boards, Esptool: cfg.Esptool}),
 		wifi.New(wifi.Options{Interface: cfg.WiFi, Uplink: cfg.Uplink, Network: cfg.WiFiNetwork, ProxyListen: cfg.ProxyListen,
 			Tokens: cfg.Tokens, Log: cfg.Log}),
+		mqtt.New(mqtt.Options{AgentListen: cfg.MQTTListen, Log: cfg.Log}),
 	}
 }

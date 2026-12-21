@@ -235,3 +235,12 @@ also needs the auto-reset circuit on the FTDI adapter.
   address being connected to, so there is no second lookup between the check and the connection.
 - The Playwright check runs on this machine against the bench: `make check-browser` (`test/browser/check.sh`), not in `make check-pi`, which runs
   on the Pi.
+- **MQTT broker** (ticket 10). The core gained capabilities: a driver offers one with `Core.Offer`, another finds it with `core.Capability`.
+  `core.AccessPoint` gives the Pi's address on the access point, or a refusal that names the mode, and tells when access point mode ends. The
+  jig writes mosquitto's password files itself, in the `$7$` (PBKDF2-SHA512) form of `mosquitto_passwd`, so no password is on a command line.
+  mosquitto runs with `user root` on the Pi, so that it can read those files, which only root may read. The jig's own client
+  (`github.com/eclipse/paho.mqtt.golang`) subscribes to `#` on a third listener on `127.0.0.1:18830`; clients connecting and disconnecting
+  come from mosquitto's log. `mqtt.subscribe` is a stream that ends after a count or a time limit, so `jig mqtt subscribe` ends by itself.
+- The child-program code moved from the WiFi driver to `internal/proc` (`proc.Start`), because the broker uses it too.
+- Ubuntu's AppArmor profile for mosquitto keeps it from reading a configuration outside `/etc/mosquitto`. The MQTT driver tests fail on such a
+  machine with a message that names the one-line local rule to add (`docs/installed-software.md`); they passed on the Pi, which has AppArmor off.

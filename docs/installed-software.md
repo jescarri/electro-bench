@@ -12,11 +12,17 @@ Everything this project installed on the development machine and the Pi, and how
 | arduino-cli | 1.6.1 | GitHub release, checksum verified | Saved build output (ticket 04) | `~/.local/bin/arduino-cli`, `~/.arduino15/` | delete both |
 | Arduino core for ESP32 | 4.0.0 | espressif.github.io board index | As above | `~/.arduino15/packages/esp32/` (9 GB) | `arduino-cli core uninstall esp32:esp32` |
 
+| mosquitto | 2.0.22-5build1 | Ubuntu, `apt-get install --no-install-recommends`, with `policy-rc.d` so that its service never started | The MQTT driver's tests run the real broker (ticket 10) | the package, user `mosquitto`; `mosquitto.service` disabled and masked | `sudo systemctl unmask mosquitto`, `sudo apt-get purge mosquitto` |
 | Playwright | 1.66.1 | npm, pinned in `test/browser/package.json` | Headless Chromium through the web proxy (ticket 09, `make check-browser`) | `test/browser/node_modules/` | delete it |
 | Chrome Headless Shell | 161.0.8219.4 (Playwright build 1260) | `npx playwright install chromium` | As above | `~/.cache/ms-playwright/` (also Playwright's full Chromium and ffmpeg, which it downloads with it) | delete it |
 | Libraries for Chromium | libatk1.0-0t64 2.60.4, libatk-bridge2.0-0t64 2.60.4, libatspi2.0-0t64 2.60.4, libxdamage1 1.1.7, libasound2t64 1.2.15.3 | Ubuntu, `apt-get install --no-install-recommends` | Chrome Headless Shell needs them | the packages | `sudo apt-get remove` them |
 
-Apart from those libraries, no system package was installed and no system file was changed. `jig login` saves the jig's address and token in
+Ubuntu's AppArmor profile for mosquitto lets it read configuration only under `/etc/mosquitto`, so the MQTT driver's tests fail on this machine,
+with a message that says so, until this rule is added (not done yet: it needs Jesus's approval):
+`echo 'owner /tmp/** r,' | sudo tee /etc/apparmor.d/local/mosquitto && sudo apparmor_parser -r /etc/apparmor.d/mosquitto`. To undo it, delete the
+file and run the second command again. The Pi has AppArmor off.
+
+Apart from those packages, no system package was installed and no system file was changed. `jig login` saves the jig's address and token in
 `~/.config/jig/config.json`.
 
 ## Raspberry Pi (`electrobench`)

@@ -17,13 +17,14 @@ import (
 	"github.com/insomniacslk/dhcp/dhcpv4/nclient4"
 
 	"github.com/jescarri/electro-bench/internal/core"
+	"github.com/jescarri/electro-bench/internal/proc"
 )
 
 // station is the running client mode: the Pi on the board's own network.
 type station struct {
 	ssid     string
 	address  netip.Prefix // the Pi's address on the board's network, and that network
-	wpa      *child
+	wpa      *proc.Child
 	ctrl     *wpaCtrl
 	stopping atomic.Bool
 
@@ -34,7 +35,7 @@ type station struct {
 func (s *station) stop() {
 	s.stopping.Store(true)
 	s.ctrl.close()
-	s.wpa.stop()
+	s.wpa.Stop()
 }
 
 type clientStatus struct {
@@ -119,9 +120,9 @@ func (d *Driver) startClient(ctx context.Context, in joinIn) (*station, error) {
 		return nil, failed(err)
 	}
 	st := &station{ssid: in.SSID}
-	st.wpa = startChild(d.ctx, "wpa_supplicant", d.opts.WpaSupplicant, []string{"-i", d.opts.Interface, "-D", "nl80211", "-c", path},
+	st.wpa = proc.Start(d.ctx, "wpa_supplicant", d.opts.WpaSupplicant, []string{"-i", d.opts.Interface, "-D", "nl80211", "-c", path},
 		nil, func(l string) bool { return strings.Contains(l, "Successfully initialized") })
-	if err := st.wpa.wait(ctx, 10*time.Second); err != nil {
+	if err := st.wpa.Wait(ctx, 10*time.Second); err != nil {
 		return st, failed(err)
 	}
 	if st.ctrl, err = dialWPA(ctx, filepath.Join(d.opts.Dir, "wpa", d.opts.Interface), filepath.Join(d.opts.Dir, "wpa-jig"), 5*time.Second); err != nil {
@@ -179,8 +180,8 @@ func (d *Driver) startClient(ctx context.Context, in joinIn) (*station, error) {
 		if err != nil {
 			return st, err
 		}
-	case <-st.wpa.done:
-		return st, failed(fmt.Errorf("wpa_supplicant ended: %s", st.wpa.why()))
+	case <-st.wpa.Done():
+		return st, failed(fmt.Errorf("wpa_supplicant ended: %s", st.wpa.Why()))
 	case <-timer.C:
 		return st, core.Fail("wifi_join_timeout", "The jig had not joined %q after %d ms.", in.SSID, in.TimeoutMS)
 	case <-ctx.Done():
@@ -241,7 +242,7 @@ func (d *Driver) wpaConf(in joinIn) (string, error) {
 
 // watchStation turns the WiFi off when wpa_supplicant ends by itself.
 func (d *Driver) watchStation(st *station) {
-	<-st.wpa.done
+	<-st.wpa.Done()
 	if st.stopping.Load() {
 		return
 	}
@@ -253,7 +254,7 @@ func (d *Driver) watchStation(st *station) {
 	if !current || st.stopping.Load() {
 		return
 	}
-	e := core.Fail("wifi_failed", "wpa_supplicant ended by itself, so the WiFi is off: %s", st.wpa.why())
+	e := core.Fail("wifi_failed", "wpa_supplicant ended by itself, so the WiFi is off: %s", st.wpa.Why())
 	d.event("failed", map[string]any{"program": "wpa_supplicant", "reason": e.Reason})
 	_ = d.off(d.ctx, "failed")
 	d.mu.Lock()

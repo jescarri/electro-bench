@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jescarri/electro-bench/internal/core"
+	"github.com/jescarri/electro-bench/internal/proc"
 )
 
 // accessPoint is the running access point mode.
@@ -23,8 +24,8 @@ type accessPoint struct {
 	ssid     string
 	channel  int
 	address  netip.Addr
-	hostapd  *child
-	dnsmasq  *child
+	hostapd  *proc.Child
+	dnsmasq  *proc.Child
 	stopping atomic.Bool
 
 	mu       sync.Mutex
@@ -61,8 +62,8 @@ func (ap *accessPoint) status() apStatus {
 
 func (ap *accessPoint) stop() {
 	ap.stopping.Store(true)
-	ap.dnsmasq.stop()
-	ap.hostapd.stop()
+	ap.dnsmasq.Stop()
+	ap.hostapd.Stop()
 }
 
 type apIn struct {
@@ -169,9 +170,9 @@ func (d *Driver) startAP(ctx context.Context, in apIn) (*accessPoint, error) {
 	if err := os.WriteFile(conf, []byte(d.hostapdConf(in)), 0o600); err != nil {
 		return nil, err
 	}
-	ap.hostapd = startChild(d.ctx, "hostapd", d.opts.Hostapd, []string{conf}, ap.hostapdLine(d),
+	ap.hostapd = proc.Start(d.ctx, "hostapd", d.opts.Hostapd, []string{conf}, ap.hostapdLine(d),
 		func(l string) bool { return strings.Contains(l, "AP-ENABLED") })
-	if err := ap.hostapd.wait(ctx, 15*time.Second); err != nil {
+	if err := ap.hostapd.Wait(ctx, 15*time.Second); err != nil {
 		ap.stop()
 		return nil, err
 	}
@@ -181,7 +182,7 @@ func (d *Driver) startAP(ctx context.Context, in apIn) (*accessPoint, error) {
 		ap.stop()
 		return nil, err
 	}
-	ap.dnsmasq = startChild(d.ctx, "dnsmasq", d.opts.Dnsmasq, []string{
+	ap.dnsmasq = proc.Start(d.ctx, "dnsmasq", d.opts.Dnsmasq, []string{
 		"--keep-in-foreground", "--conf-file=/dev/null", "--log-facility=-", "--pid-file=",
 		"--interface=" + d.opts.Interface, "--bind-interfaces", "--except-interface=lo", "--listen-address=" + pi.String(),
 		"--dhcp-range=" + first.String() + "," + last.String() + ",1h", "--dhcp-authoritative", "--leasefile-ro",
@@ -190,7 +191,7 @@ func (d *Driver) startAP(ctx context.Context, in apIn) (*accessPoint, error) {
 		// DNS servers while internet is on; dnsmasq reads it again when it changes.
 		"--no-hosts", "--cache-size=0", "--resolv-file=" + resolv,
 	}, ap.dnsmasqLine(d), func(l string) bool { return strings.Contains(l, "started, version") })
-	if err := ap.dnsmasq.wait(ctx, 10*time.Second); err != nil {
+	if err := ap.dnsmasq.Wait(ctx, 10*time.Second); err != nil {
 		ap.stop()
 		return nil, err
 	}
@@ -278,8 +279,8 @@ func (d *Driver) now() core.Time {
 }
 
 // watch turns the WiFi off when a program of the access point ends by itself.
-func (d *Driver) watch(ap *accessPoint, c *child) {
-	<-c.done
+func (d *Driver) watch(ap *accessPoint, c *proc.Child) {
+	<-c.Done()
 	if ap.stopping.Load() {
 		return
 	}
@@ -291,8 +292,8 @@ func (d *Driver) watch(ap *accessPoint, c *child) {
 	if !current || ap.stopping.Load() {
 		return
 	}
-	e := core.Fail("wifi_failed", "%s ended by itself, so the WiFi is off: %s", c.name, c.why())
-	d.event("failed", map[string]any{"program": c.name, "reason": e.Reason})
+	e := core.Fail("wifi_failed", "%s ended by itself, so the WiFi is off: %s", c.Name, c.Why())
+	d.event("failed", map[string]any{"program": c.Name, "reason": e.Reason})
 	_ = d.off(d.ctx, "failed")
 	d.mu.Lock()
 	d.lastError = e
