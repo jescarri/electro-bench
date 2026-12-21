@@ -188,12 +188,26 @@ func TestOutputWhileThePortWasClosedIsNotReplayed(t *testing.T) {
 	}
 	j.Observe("health", "", &health)
 	command(t, "systemctl", "stop", "jigd")
+	var reset time.Time
 	defer func() {
 		restart(t, j)
 		time.Sleep(time.Second)
 		j.Observe("board.status", "", &s)
 		if s.Position != 0 {
 			t.Errorf("the log has %d bytes, but the board was silent", s.Position)
+		}
+		// Resetting the USB adapter must not have reset the board. Its firmware tells how long it has run.
+		h := j.Take()
+		defer h.Observe("hold.release", "", nil)
+		h.Observe("serial.write", `{"text":"uptime","newline":true}`, nil)
+		var up waited
+		h.Observe("serial.wait", `{"pattern":"uptime \\d+","from":0}`, &up)
+		var ms int64
+		_, _ = fmt.Sscanf(up.Match, "uptime %d", &ms)
+		ran := time.Since(reset)
+		t.Logf("reset %v ago, uptime %d ms", ran.Round(time.Millisecond), ms)
+		if d := ran - time.Duration(ms)*time.Millisecond; d > time.Second {
+			t.Errorf("the board was reset meanwhile")
 		}
 	}()
 	p, err := board.OpenPort(health.Parts[1].Detail.Port, s.Baud)
@@ -203,6 +217,7 @@ func TestOutputWhileThePortWasClosedIsNotReplayed(t *testing.T) {
 	_ = p.SetRTS(true)
 	time.Sleep(100 * time.Millisecond)
 	_ = p.SetRTS(false)
+	reset = time.Now()
 	time.Sleep(20 * time.Millisecond)
 	_ = p.Close()
 	time.Sleep(1500 * time.Millisecond) // the board boots and prints meanwhile

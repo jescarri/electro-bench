@@ -16,7 +16,8 @@ An ESP32 AI harness for autonomous hardware development, bridging the physical w
 - Return errors with a code and reason (`core.Fail`, `Refuse`, `BadInput`, ...). A jig failure is never reported as something the board did.
 - A driver implements `core.Driver`, is added to `internal/drivers/drivers.go`, and reports what it sees with `Core.Event`.
   `internal/drivers/sample` is the example.
-- Operations that change something take the `core.Hold` option.
+- Operations that change something take the `core.Hold` option. Work that takes longer than a request is a `core.JobOp`.
+- Outside programs run through `internal/proc`, never through a shell.
 - Tests go through the HTTP API or the CLI with fake drivers, not into the core.
 - Mark secret input fields with `jig:"secret"`; they are then kept out of logs and run records.
 - Everything installed on a machine goes into `docs/installed-software.md`.
@@ -33,5 +34,9 @@ An ESP32 AI harness for autonomous hardware development, bridging the physical w
 This repo follows the AI-native SDLC in `sdlc/PROCESS.md`: one artifact and one MR per stage, merge = acceptance. Run `/sdlc` to see status and the next step. Domain terms: `GLOSSARY.md`. Decisions: `sdlc/adr/`. Review rules: `REVIEW.md`.
 
 ## Things agents get wrong
+
+- The board connected today is an ESP8266, not an ESP32: its boot ROM prints at 74880 baud, and it has no Bluetooth.
+- Do not close the serial port while the board prints: its CP2102 replays the last packet when the port opens again (`probe` in
+  `internal/drivers/board/port.go`).
 
 <!-- /sdlc-retro adds a line here when an agent makes the same mistake twice. Keep this file under a page. -->

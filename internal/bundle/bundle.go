@@ -96,7 +96,7 @@ var (
 	chipName  = regexp.MustCompile(`^esp[0-9a-z]{2,10}$`)
 	flashMode = regexp.MustCompile(`^(keep|qio|qout|dio|dout)$`)
 	flashFreq = regexp.MustCompile(`^(keep|[0-9]{1,3}m)$`)
-	flashSize = regexp.MustCompile(`^(keep|detect|[0-9]{1,3}[KM]B)$`)
+	flashSize = regexp.MustCompile(`^(keep|detect|[0-9]{1,3}[KM]B(-c1)?)$`)
 	sha       = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 

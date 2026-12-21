@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"time"
 
@@ -113,6 +114,28 @@ func (c *Core) useBundle(runID, id string) {
 	if err := c.store.saveRun(info); err != nil {
 		c.log.Error("the run's record does not name a bundle", "run", runID, "bundle", id, "error", err)
 	}
+}
+
+var bundleID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Bundle returns a stored bundle and its folder, and keeps it until the run has ended.
+func (c *Core) Bundle(runID, id string) (bundle.Manifest, string, error) {
+	missing := NotFound("unknown_bundle", "There is no bundle %q. Upload it first; old bundles are deleted when the disk limit is reached.", id)
+	if !bundleID.MatchString(id) {
+		return bundle.Manifest{}, "", missing
+	}
+	dir := c.store.bundleDir(id)
+	defer c.store.pin(dir)()
+	m, err := bundle.Load(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return m, "", missing
+	}
+	if err == nil {
+		now := time.Now()
+		err = os.Chtimes(filepath.Join(dir, bundle.ManifestFile), now, now)
+		c.useBundle(runID, id)
+	}
+	return m, dir, err
 }
 
 type bundleList struct {

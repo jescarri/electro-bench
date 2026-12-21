@@ -25,6 +25,7 @@ type operation struct {
 	Name        string             `json:"name"`
 	Description string             `json:"description"`
 	Input       *jsonschema.Schema `json:"input"`
+	Job         bool               `json:"job"`
 }
 
 // answer is the part of a result the CLI itself looks at.

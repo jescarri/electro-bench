@@ -3,8 +3,10 @@ package board_test
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -172,4 +174,34 @@ func (p *port) Read(buf []byte) (int, error) {
 	}
 	time.Sleep(time.Millisecond)
 	return copy(buf, strings.Repeat("\r\nready\r\n", 35)), nil
+}
+
+// stepClock only moves when told.
+type stepClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *stepClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *stepClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+// killStub ends a hanging stub esptool, which then counts as failed.
+func (f *flashBench) killStub() {
+	f.t.Helper()
+	pid, err := strconv.Atoi(strings.TrimSpace(f.read("hanging")))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		f.t.Fatal(err)
+	}
 }

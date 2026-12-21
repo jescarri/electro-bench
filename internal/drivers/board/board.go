@@ -13,10 +13,11 @@ import (
 
 // Options configure the driver. The functions can be replaced in tests.
 type Options struct {
-	Boards []benchconfig.Board
-	Ports  func() ([]USBPort, error)
-	Open   func(dev string, baud int) (Port, error)
-	Every  time.Duration // between two looks at the USB devices; default 500 ms
+	Boards  []benchconfig.Board
+	Ports   func() ([]USBPort, error)
+	Open    func(dev string, baud int) (Port, error)
+	Esptool string        // path of esptool; default /opt/jig/esptool
+	Every   time.Duration // between two looks at the USB devices; default 500 ms
 
 	// ResetUSB resets a USB adapter as if it were plugged in again. The board keeps running.
 	ResetUSB func(USBPort) error
@@ -25,6 +26,7 @@ type Options struct {
 // Driver implements core.Driver.
 type Driver struct {
 	opts Options
+	core *core.Core
 	conn *connection
 	log  *recorder
 	stop context.CancelFunc
@@ -35,6 +37,9 @@ type Driver struct {
 func New(opts Options) *Driver {
 	if opts.Ports == nil {
 		opts.Ports = func() ([]USBPort, error) { return USBPorts("/sys") }
+	}
+	if opts.Esptool == "" {
+		opts.Esptool = "/opt/jig/esptool"
 	}
 	if opts.Open == nil {
 		opts.Open = OpenPort
@@ -53,6 +58,7 @@ func (*Driver) Name() string { return "board" }
 
 // Start begins to record. It does not need a board to be connected.
 func (d *Driver) Start(ctx context.Context, c *core.Core) error {
+	d.core = c
 	d.log = newRecorder(c)
 	d.conn = &connection{boards: d.opts.Boards, ports: d.opts.Ports, open: d.opts.Open, every: d.opts.Every, log: d.log, resetUSB: d.opts.ResetUSB,
 		event: func(typ string, data map[string]any) { c.Event("board", typ, data) }, kick: make(chan struct{}, 1)}
@@ -103,7 +109,11 @@ func (d *Driver) Health(context.Context) core.Health {
 	}
 	d.conn.mu.Lock()
 	defer d.conn.mu.Unlock()
-	return core.Health{Usable: true, Detail: map[string]any{"board": b.ID, "chip": b.Chip, "port": d.conn.usb.Dev,
+	flash := "ready"
+	if err := d.haveEsptool(); err != nil {
+		flash = err.Reason
+	}
+	return core.Health{Usable: true, Detail: map[string]any{"flash": flash, "board": b.ID, "chip": b.Chip, "port": d.conn.usb.Dev,
 		"usb_path": d.conn.usb.Path, "baud": d.conn.speed()}}
 }
 
@@ -189,6 +199,7 @@ func (d *Driver) Operations() []core.Operation {
 	return []core.Operation{
 		core.Op("board.status", "Report the connected board.", d.status),
 		core.Op("board.reset", "Reset the board into its firmware or its bootloader.", d.reset, core.Hold),
+		core.JobOp("board.flash", "Write a bundle to the board's flash, verify it, and reset the board. Runs as a job.", d.flash),
 		core.Op("serial.read", "Read the board's serial log from any earlier position.", d.read, core.Recorded),
 		core.StreamOp("serial.follow", "Follow the board's serial log live.", d.follow),
 		core.Op("serial.wait", "Wait until a pattern appears in the serial log, or a time limit passes.", d.wait),

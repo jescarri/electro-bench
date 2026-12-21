@@ -74,6 +74,7 @@ type Core struct {
 	mu       sync.Mutex
 	drained  *sync.Cond // an operation or job of the holder ended
 	run      *run
+	job      *Job // the running job
 	stopping bool
 }
 
@@ -125,6 +126,9 @@ func (c *Core) Start() error {
 		return err
 	}
 	if err := c.store.closeCrashed(Time{c.clock.Now()}); err != nil {
+		return err
+	}
+	if err := c.store.failCrashed(Time{c.clock.Now()}); err != nil {
 		return err
 	}
 	for _, d := range c.drivers {
@@ -228,7 +232,7 @@ func (c *Core) Do(ctx context.Context, req Request, emit func(Result) error) Res
 		return Failed(err)
 	}
 	return c.perform(ctx, op, req, shown, secrets, func(ctx context.Context, run string) (any, error) {
-		return c.invoke(ctx, op, req, run, emit)
+		return c.invoke(ctx, op, req, run, secrets, emit)
 	})
 }
 
@@ -306,7 +310,7 @@ func (c *Core) note(r *run, holder bool, op *Operation, client string, input map
 }
 
 // invoke runs the operation's code. A panic there is a bug in the jig, not the end of the service.
-func (c *Core) invoke(ctx context.Context, op *Operation, req Request, run string, emit func(Result) error) (observed any, err error) {
+func (c *Core) invoke(ctx context.Context, op *Operation, req Request, run string, secrets []string, emit func(Result) error) (observed any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			c.log.Error("operation panicked", "operation", op.Name, "stack", string(debug.Stack()))
@@ -316,6 +320,13 @@ func (c *Core) invoke(ctx context.Context, op *Operation, req Request, run strin
 	call := &Call{Client: req.Client, RunID: req.RunID}
 	if op.Stream {
 		return nil, op.stream(ctx, call, req.Input, &Stream{clock: c.clock, run: run, write: emit})
+	}
+	if op.Job {
+		work, err := op.start(ctx, call, req.Input)
+		if err != nil {
+			return nil, err
+		}
+		return c.startJob(op, run, secrets, work)
 	}
 	return op.run(ctx, call, req.Input)
 }
@@ -348,6 +359,9 @@ func (c *Core) operations() []Operation {
 		Op("run.list", "List the saved runs, oldest first.", c.listRuns, Recorded),
 		Op("run.timeline", "Read events of a run's timeline.", c.readTimeline, Recorded),
 		Op("bundle.list", "List the stored bundles, oldest first. Upload one with jig bundle upload, or PUT /v1/bundles.", c.listBundles),
+		Op("job.status", "Report the state of a job.", c.jobStatus),
+		Op("job.wait", "Wait until a job ends, and return its result or its error.", c.jobWait),
+		Op("job.list", "List the last jobs, oldest first.", c.listJobs),
 		StreamOp("run.follow", "Follow a run's timeline live, until the run ends.", c.followTimeline),
 	}
 }

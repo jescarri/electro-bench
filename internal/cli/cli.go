@@ -266,6 +266,10 @@ func schemaType(s *jsonschema.Schema) string {
 
 func (c *CLI) operate(ctx context.Context, op *operation, args []string) error {
 	fs, input := flagsFor(op, c.Stdin)
+	wait := false
+	if op.Job {
+		fs.BoolVar(&wait, "wait", false, "wait until the job ends, and print its result instead of its start")
+	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			_, _ = fmt.Fprintf(c.Stdout, "%s\n\n%s\n\n%s", commandName(op.Name), op.Description, fs.FlagUsages())
@@ -280,7 +284,45 @@ func (c *CLI) operate(ctx context.Context, op *operation, args []string) error {
 	if err != nil {
 		return err
 	}
+	if wait {
+		return c.runJob(ctx, op, in)
+	}
 	return c.call(ctx, op, in)
+}
+
+// runJob starts a job and waits for its end. The job goes on in the jig if this program is stopped.
+func (c *CLI) runJob(ctx context.Context, op *operation, input map[string]any) error {
+	var last []byte
+	keep := func(line []byte) { last = line }
+	show := func(err error) error {
+		_, _ = c.Stdout.Write(last)
+		return err
+	}
+	if err := c.client.call(ctx, op.Name, input, keep); err != nil {
+		return show(err)
+	}
+	for {
+		var a answer
+		var job struct{ Job, State string }
+		if err := json.Unmarshal(last, &a); err != nil {
+			return unreachable("the jig returned no job: %v", err)
+		}
+		if err := json.Unmarshal(a.Observed, &job); err != nil || job.Job == "" {
+			return unreachable("the jig returned no job")
+		}
+		if job.State != "running" {
+			return show(nil)
+		}
+		// Short waits, so that a proxy does not cut the connection.
+		if err := c.client.call(ctx, "job.wait", map[string]any{"job": job.Job, "timeout_ms": 30_000}, keep); err != nil {
+			var f *failure
+			if errors.As(err, &f) && !f.printed {
+				f.reason += "; job " + job.Job + " goes on in the jig, see jig job wait"
+				return f
+			}
+			return show(err)
+		}
+	}
 }
 
 func (c *CLI) call(ctx context.Context, op *operation, input map[string]any) error {

@@ -187,3 +187,5 @@ also needs the auto-reset circuit on the FTDI adapter.
   file is missing or older than `platformio.ini`. The file has no flash mode, speed or size, so such a bundle says `keep`: use what is in the image. For
   an ESP8266 it reports no offset at all; the CLI then uses 0, the only address that chip can start from. That is the one offset not taken from a build tool.
 - The test firmware has two environments, `d1_mini_esp8266` for the connected board and `d1_mini_esp32`. Only the first has run on hardware.
+- One job runs at a time (ticket 05). The jig has one board, and no later ticket needs two jobs at once.
+- After a failed flash the jig also resets the board into its firmware, because esptool leaves it in the bootloader even when nothing was written.

@@ -316,6 +316,40 @@ func (c *connection) setBaud(id string, baud int) (int, error) {
 	return set, err
 }
 
+// lend closes the port and gives its name to someone else, such as esptool. giveBack must be called; it
+// returns when the recorder has the port again, or why it has not.
+func (c *connection) lend(id, to string) (board *benchconfig.Board, dev string, giveBack func() error, err error) {
+	c.use.Lock()
+	defer c.use.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	board, why := c.checked(id)
+	if why != nil {
+		return nil, "", nil, why
+	}
+	c.disconnect()
+	c.lent = to
+	c.why = core.Refuse("board_busy", true, "%s is using the board.", to)
+	return board, c.usb.Dev, c.takeBack, nil
+}
+
+// takeBack opens the port again for the recorder. It tries for a few seconds, because a USB adapter may just
+// have been plugged in again.
+func (c *connection) takeBack() error {
+	c.mu.Lock()
+	c.lent, c.why = "", nil
+	c.mu.Unlock()
+	for try := 0; ; try++ {
+		c.look()
+		if _, why := c.state(""); why == nil {
+			return nil
+		} else if try == 10 {
+			return why
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 func (c *connection) stop() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

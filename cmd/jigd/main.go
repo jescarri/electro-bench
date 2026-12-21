@@ -37,9 +37,10 @@ const usage = `jigd: the jig's service
 `
 
 type config struct {
-	listen, data, bench string
-	idle                time.Duration
-	diskLimit           size
+	listen, data, bench, esptool string
+	idle                         time.Duration
+	diskLimit                    size
+	uploadLimit                  size
 }
 
 // size is a number of bytes, written like 64MB.
@@ -77,14 +78,16 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	cfg := config{diskLimit: 5e9}
+	cfg := config{diskLimit: 5e9, uploadLimit: 64e6}
 	fs := pflag.NewFlagSet("jigd", pflag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage+"Flags:\n"+fs.FlagUsages()) }
 	fs.StringVar(&cfg.listen, "listen", "eth0:8080", "address to listen on: <interface or IP address>:<port>")
 	fs.StringVar(&cfg.data, "data", "/var/lib/jig", "folder for tokens, bundles, runs and jobs")
 	fs.StringVar(&cfg.bench, "bench", "/etc/jig/bench.yaml", "bench config: the known boards and their wiring")
+	fs.StringVar(&cfg.esptool, "esptool", "/opt/jig/esptool", "path of esptool")
 	fs.DurationVar(&cfg.idle, "idle", 10*time.Minute, "a hold without operations expires after this time")
 	fs.Var(&cfg.diskLimit, "disk-limit", "old runs and bundles are deleted above this size")
+	fs.Var(&cfg.uploadLimit, "upload-limit", "larger uploads are refused")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -124,7 +127,8 @@ func serve(ctx context.Context, cfg config, tokens auth.Store) error {
 	}
 	c, err := core.New(core.Options{
 		Log: log, Version: version, DataDir: cfg.data, IdleTimeout: cfg.idle, DiskLimit: int64(cfg.diskLimit),
-	}, drivers.All(bench)...)
+		UploadLimit: int64(cfg.uploadLimit),
+	}, drivers.All(bench, cfg.esptool)...)
 	if err != nil {
 		return err
 	}

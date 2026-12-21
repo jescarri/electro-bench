@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jescarri/electro-bench/internal/auth"
 	"github.com/jescarri/electro-bench/internal/cli"
@@ -41,7 +42,18 @@ func (horn) Operations() []core.Operation {
 				return in, core.Refuse("wrong_mode", false, "the horn is muted")
 			}
 			return in, nil
-		}, core.Hold)}
+		}, core.Hold),
+		core.JobOp("horn.solo", "Play a solo.", func(_ context.Context, _ *core.Call, in hornIn) (func(context.Context, *core.Job) (hornIn, error), error) {
+			return func(_ context.Context, j *core.Job) (hornIn, error) {
+				j.Progress("play", 50)
+				time.Sleep(50 * time.Millisecond)
+				if in.Outcome == "fail" {
+					return in, core.Fail("horn_blocked", "a sock is in the horn")
+				}
+				return in, nil
+			}, nil
+		}),
+	}
 }
 
 // bench is the real service and an environment for the CLI.
@@ -224,5 +236,26 @@ func TestTheRunIDIsRememberedAndASecondClientIsRefused(t *testing.T) {
 	}
 	if exit, out := first.jig("", "run", "record", "nope", "-o", file); exit != 2 || !strings.Contains(out, "unknown_run") {
 		t.Fatalf("unknown run: exit %d, %s", exit, out)
+	}
+}
+
+func TestWaitForAJobPrintsOnlyItsResult(t *testing.T) {
+	b := start(t, horn{}).take()
+	exit, out := b.jig("", "horn", "solo", "--volume", "5")
+	if exit != 0 || !strings.Contains(out, `"state":"running"`) {
+		t.Fatalf("without --wait: exit %d, %s", exit, out)
+	}
+	var started struct{ Observed struct{ Job string } }
+	_ = json.Unmarshal([]byte(out), &started)
+	if exit, out = b.jig("", "job", "wait", "--job", started.Observed.Job); exit != 0 || !strings.Contains(out, `"result":{"volume":5}`) {
+		t.Fatalf("job wait: exit %d, %s", exit, out)
+	}
+	exit, out = b.jig("", "horn", "solo", "--volume", "6", "--wait")
+	if exit != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(out, `"state":"succeeded"`) || !strings.Contains(out, `"volume":6`) {
+		t.Fatalf("--wait: exit %d, %s", exit, out)
+	}
+	exit, out = b.jig("", "horn", "solo", "--volume", "6", "--outcome", "fail", "--wait")
+	if exit != 1 || strings.Count(out, "\n") != 1 || !strings.Contains(out, `"code":"horn_blocked"`) {
+		t.Fatalf("a failed job: exit %d, %s", exit, out)
 	}
 }

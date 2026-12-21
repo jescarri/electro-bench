@@ -8,8 +8,8 @@ import (
 )
 
 // All returns every driver, in the order they start. They reach their safe state in the opposite order.
-func All(bench *benchconfig.Config) []core.Driver {
+func All(bench *benchconfig.Config, esptool string) []core.Driver {
 	return []core.Driver{
-		board.New(board.Options{Boards: bench.Boards}),
+		board.New(board.Options{Boards: bench.Boards, Esptool: esptool}),
 	}
 }

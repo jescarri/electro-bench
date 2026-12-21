@@ -20,10 +20,12 @@ type Operation struct {
 	Output      *jsonschema.Schema `json:"output"`
 	NeedsHold   bool               `json:"needs_hold"`
 	Stream      bool               `json:"stream,omitempty"`
+	Job         bool               `json:"job,omitempty"` // it returns a job at once; job.wait has the result
 
 	recorded bool // see Recorded
 	resolved *jsonschema.Resolved
 	run      func(ctx context.Context, call *Call, input json.RawMessage) (any, error)
+	start    func(ctx context.Context, call *Call, input json.RawMessage) (func(context.Context, *Job) (any, error), error)
 	stream   func(ctx context.Context, call *Call, input json.RawMessage, out *Stream) error
 }
 
