@@ -39,6 +39,8 @@ type Options struct {
 	Resolvers     func() ([]string, error) // the Pi's DNS servers, for internet access; default from /etc/resolv.conf
 	// DHCP asks for an address in client mode; default a DHCP client in the jig that takes only the address.
 	DHCP func(ctx context.Context, iface string) (netip.Prefix, error)
+	// BoardNetworks are where a board network may be in client mode; default the private ranges of RFC 1918.
+	BoardNetworks []netip.Prefix
 	// Bind is the interface that requests to the board are bound to; default Interface. "-" binds to none.
 	Bind string
 	// ProxyListen is the web proxy's address, such as eth0:8081; empty for no proxy. Tokens checks its logins.
@@ -105,6 +107,11 @@ func New(opts Options) *Driver {
 	}
 	if opts.DHCP == nil {
 		opts.DHCP = dhcpAddress
+	}
+	if opts.BoardNetworks == nil {
+		for _, p := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"} {
+			opts.BoardNetworks = append(opts.BoardNetworks, netip.MustParsePrefix(p))
+		}
 	}
 	if opts.Bind == "" {
 		opts.Bind = opts.Interface

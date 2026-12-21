@@ -253,16 +253,25 @@ func TestJoinFailuresAreToldApart(t *testing.T) {
 		dhcp   error
 		uplink string
 		code   string
+		lease  string
 	}{
-		{"wrong password", []string{`<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid="testfw" auth_failures=1 duration=10 reason=WRONG_KEY`}, nil, "", "wifi_wrong_password"},
-		{"no network", []string{"<3>CTRL-EVENT-NETWORK-NOT-FOUND", "<3>CTRL-EVENT-NETWORK-NOT-FOUND", "<3>CTRL-EVENT-NETWORK-NOT-FOUND"}, nil, "", "wifi_network_not_found"},
-		{"no DHCP", []string{connected}, errors.New("timed out while listening for replies"), "", "wifi_no_dhcp"},
-		{"overlap", []string{connected}, nil, "192.168.4.10/24", "wifi_network_overlap"},
-		{"no answer at all", nil, nil, "", "wifi_join_timeout"},
+		{"wrong password", []string{`<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid="testfw" auth_failures=1 duration=10 reason=WRONG_KEY`}, nil, "", "wifi_wrong_password", ""},
+		{"no network", []string{"<3>CTRL-EVENT-NETWORK-NOT-FOUND", "<3>CTRL-EVENT-NETWORK-NOT-FOUND", "<3>CTRL-EVENT-NETWORK-NOT-FOUND"}, nil, "", "wifi_network_not_found", ""},
+		{"no DHCP", []string{connected}, errors.New("timed out while listening for replies"), "", "wifi_no_dhcp", ""},
+		{"overlap", []string{connected}, nil, "192.168.4.10/24", "wifi_network_overlap", ""},
+		{"no answer at all", nil, nil, "", "wifi_join_timeout", ""},
+		// A wide network would put a route on the WiFi that takes the Pi's own traffic: 0.0.0.0/1 beats the default route.
+		{"a network wider than a /16", []string{connected}, nil, "", "wifi_network_refused", "10.1.2.3/1"},
+		{"a /15 in a private range", []string{connected}, nil, "", "wifi_network_refused", "10.2.0.5/15"},
+		{"a public network", []string{connected}, nil, "", "wifi_network_refused", "8.8.4.2/24"},
 	} {
+		lease := netip.MustParsePrefix("192.168.4.2/24")
+		if c.lease != "" {
+			lease = netip.MustParsePrefix(c.lease)
+		}
 		f.script(c.events...)
 		f.dhcp = func(context.Context, string) (netip.Prefix, error) {
-			return netip.MustParsePrefix("192.168.4.2/24"), c.dhcp
+			return lease, c.dhcp
 		}
 		f.sys.uplink = []netip.Prefix{netip.MustParsePrefix("192.168.2.97/24")}
 		if c.uplink != "" {

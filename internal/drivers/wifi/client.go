@@ -203,8 +203,22 @@ func (d *Driver) startClient(ctx context.Context, in joinIn) (*station, error) {
 	return st, nil
 }
 
-// checkOverlap refuses a board network that shares addresses with the Ethernet side: requests could not be told apart.
+// smallestBoardNetwork is the widest network a board may hand out: the jig puts a route to it on the WiFi, so a wider one
+// would take over the Pi's own traffic to addresses beyond the board.
+const smallestBoardNetwork = 16
+
+// checkOverlap refuses a board network that shares addresses with the Ethernet side, where requests could not be told
+// apart, and one outside BoardNetworks or wider than a /16, whose route would send the Pi's own traffic to the board.
 func (d *Driver) checkOverlap(address netip.Prefix) error {
+	inside := false
+	for _, n := range d.opts.BoardNetworks {
+		inside = inside || (n.Bits() <= address.Bits() && n.Contains(address.Addr()))
+	}
+	if !inside || address.Bits() < smallestBoardNetwork || !address.Addr().Is4() {
+		return core.Fail("wifi_network_refused", "The board handed out %s; the jig takes a board network only inside %v and no wider than /%d, "+
+			"because it routes the whole network to the WiFi.", address, d.opts.BoardNetworks, smallestBoardNetwork).
+			With("network", address.Masked().String())
+	}
 	uplink, err := d.opts.System.Addresses(d.opts.Uplink)
 	if err != nil {
 		return core.Fail("wifi_failed", "The jig cannot read the addresses of %s: %v", d.opts.Uplink, err)

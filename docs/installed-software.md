@@ -14,6 +14,7 @@ Everything this project installed on the development machine and the Pi, and how
 
 | mosquitto | 2.0.22-5build1 | Ubuntu, `apt-get install --no-install-recommends`, with `policy-rc.d` so that its service never started | The MQTT driver's tests run the real broker (ticket 10) | the package, user `mosquitto`; `mosquitto.service` disabled and masked | `sudo systemctl unmask mosquitto`, `sudo apt-get purge mosquitto` |
 | Playwright | 1.66.1 | npm, pinned in `test/browser/package.json` | Headless Chromium through the web proxy (ticket 09, `make check-browser`) | `test/browser/node_modules/` | delete it |
+| Test firmware libraries | `links2004/WebSockets` 2.6.1, `knolleary/PubSubClient` 2.8 | PlatformIO, pinned in `firmware/testfw/platformio.ini` | WebSocket page (ticket 09) and MQTT client (ticket 10) of the test firmware | `firmware/testfw/.pio/libdeps/` | delete it |
 | Chrome Headless Shell | 161.0.8219.4 (Playwright build 1260) | `npx playwright install chromium` | As above | `~/.cache/ms-playwright/` (also Playwright's full Chromium and ffmpeg, which it downloads with it) | delete it |
 | Libraries for Chromium | libatk1.0-0t64 2.60.4, libatk-bridge2.0-0t64 2.60.4, libatspi2.0-0t64 2.60.4, libxdamage1 1.1.7, libasound2t64 1.2.15.3 | Ubuntu, `apt-get install --no-install-recommends` | Chrome Headless Shell needs them | the packages | `sudo apt-get remove` them |
 

@@ -217,7 +217,10 @@ also needs the auto-reset circuit on the FTDI adapter.
   dnsmasq reads again when it changes; dnsmasq runs without a cache, so with internet off no outside name resolves. Neither program restarts.
   The safe state sets both `forwarding` values to 0, because after a crash the old value is unknown and the Pi forwards nothing else.
   IPv6 is turned off on `wlan0` and dropped by the firewall. `jigd` has flags for the interfaces and the network (`--wifi`, `--uplink`,
-  `--wifi-network`).
+  `--wifi-network`; later tickets add `--proxy-listen`, default `eth0:8081`, and `--mqtt-listen`, default `eth0:1883`, the agent's side of
+  the broker). `wifi.ap-start` also takes `internet`, so that a test can start with it on; `wifi.internet` switches it afterwards. hostapd
+  does not know a device's address when it joins, so the `joined` event has the MAC address, and an `address` event follows with the
+  address from dnsmasq's DHCPACK; `left` has both.
 - The driver tests use the test binary itself as fake hostapd, dnsmasq and wpa_supplicant, started under those names, and a fake for the
   commands that change the Pi's network (`ip`, `nft`, sysctl). What the firewall lets through is proven on the Pi only.
 - **WiFi client** (ticket 08). wpa_supplicant reports a wrong password or a network it cannot find only on its control socket, not on its
@@ -244,3 +247,6 @@ also needs the auto-reset circuit on the FTDI adapter.
 - The child-program code moved from the WiFi driver to `internal/proc` (`proc.Start`), because the broker uses it too.
 - Ubuntu's AppArmor profile for mosquitto keeps it from reading a configuration outside `/etc/mosquitto`. The MQTT driver tests fail on such a
   machine with a message that names the one-line local rule to add (`docs/installed-software.md`); they passed on the Pi, which has AppArmor off.
+- Review (security): in client mode the board's DHCP answer sets the network that the jig routes to the WiFi. A hostile board handing
+  out `0.0.0.0/1` would have taken the Pi's own traffic to half the internet. The jig now takes a board network only inside the private
+  ranges of RFC 1918 and no wider than a /16 (`wifi_network_refused`).
