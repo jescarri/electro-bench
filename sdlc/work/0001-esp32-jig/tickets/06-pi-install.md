@@ -1,6 +1,6 @@
 # 06: Pi install
 
-Status: todo
+Status: done
 Blocked by: 01
 Type: feature
 
@@ -16,14 +16,14 @@ after a new SSH connection works.
 
 ## Acceptance criteria
 
-- [ ] The documented step works from the Pi's current state and leaves `jig health` working from this machine (R33).
-- [ ] A second run changes nothing, keeps existing tokens and the bench config, and does not print a new token (R33).
-- [ ] Both radios are unblocked and the country is CA, also after a reboot (R33).
-- [ ] `wlan0` is unmanaged, and `eth0` keeps its address and its management (R33).
-- [ ] No mosquitto, hostapd or dnsmasq started by Debian is running (R33).
-- [ ] The service starts on boot and restarts after a crash (N8).
-- [ ] The rollback restores the network when the install does not confirm.
-- [ ] `docs/installed-software.md` lists every package and system change on the Pi, with how to undo it.
+- [x] The documented step works from the Pi's current state and leaves `jig health` working from this machine (R33).
+- [x] A second run changes nothing, keeps existing tokens and the bench config, and does not print a new token (R33).
+- [x] Both radios are unblocked and the country is CA, also after a reboot (R33).
+- [x] `wlan0` is unmanaged, and `eth0` keeps its address and its management (R33).
+- [x] No mosquitto, hostapd or dnsmasq started by Debian is running (R33).
+- [x] The service starts on boot and restarts after a crash (N8).
+- [x] The rollback restores the network when the install does not confirm.
+- [x] `docs/installed-software.md` lists every package and system change on the Pi, with how to undo it.
 
 ## Proof
 

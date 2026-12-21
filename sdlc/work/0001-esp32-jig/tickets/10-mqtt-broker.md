@@ -1,6 +1,6 @@
 # 10: MQTT broker
 
-Status: todo
+Status: done
 Blocked by: 07
 Type: feature
 
@@ -15,14 +15,14 @@ firmware gains MQTT commands. Install mosquitto on the development machine witho
 
 ## Acceptance criteria
 
-- [ ] Starting the broker outside access point mode is refused and names the current mode (R16).
-- [ ] Board and agent use different credentials, and each works only on its own side. Anonymous clients are refused on both (R16).
-- [ ] The CLI publishes and subscribes with no other MQTT client. Binary payloads survive (R17).
-- [ ] Every message, and every client connecting and disconnecting, is on the timeline (R17).
-- [ ] The broker stops and starts within a run, and the board reconnects with the same credentials (R18).
-- [ ] Leaving access point mode stops the broker, and the timeline says so (R16).
-- [ ] The safe state stops the broker (R24).
-- [ ] Passwords do not appear in process arguments, logs or run records, and their file is readable by root only (N6).
+- [x] Starting the broker outside access point mode is refused and names the current mode (R16).
+- [x] Board and agent use different credentials, and each works only on its own side. Anonymous clients are refused on both (R16).
+- [x] The CLI publishes and subscribes with no other MQTT client. Binary payloads survive (R17).
+- [x] Every message, and every client connecting and disconnecting, is on the timeline (R17).
+- [x] The broker stops and starts within a run, and the board reconnects with the same credentials (R18).
+- [x] Leaving access point mode stops the broker, and the timeline says so (R16).
+- [x] The safe state stops the broker (R24).
+- [x] Passwords do not appear in process arguments, logs or run records, and their file is readable by root only (N6).
 
 ## Proof
 

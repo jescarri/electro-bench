@@ -1,6 +1,6 @@
 # 09: Web proxy to the board
 
-Status: todo
+Status: done
 Blocked by: 08
 Type: feature
 
@@ -14,13 +14,13 @@ with a WebSocket.
 
 ## Acceptance criteria
 
-- [ ] Headless Chromium run by Playwright on this machine opens the board's page, submits a form and exchanges WebSocket messages (R34).
-- [ ] A wrong token, or a run that does not hold the jig, is refused. Open connections close when the run ends or expires (R34, R23).
-- [ ] Any destination outside the test WiFi is refused, including the Pi's own addresses, `localhost` and names that resolve to them (R34, R15).
-- [ ] The address that was checked is the address connected to, so a second DNS answer cannot change it (R34).
-- [ ] Each request or connection is on the timeline, without credentials (R34, N6).
-- [ ] Proxy traffic renews the hold (R23).
-- [ ] The proxy login is never passed on to the board (N6).
+- [x] Headless Chromium run by Playwright on this machine opens the board's page, submits a form and exchanges WebSocket messages (R34).
+- [x] A wrong token, or a run that does not hold the jig, is refused. Open connections close when the run ends or expires (R34, R23).
+- [x] Any destination outside the test WiFi is refused, including the Pi's own addresses, `localhost` and names that resolve to them (R34, R15).
+- [x] The address that was checked is the address connected to, so a second DNS answer cannot change it (R34).
+- [x] Each request or connection is on the timeline, without credentials (R34, N6).
+- [x] Proxy traffic renews the hold (R23).
+- [x] The proxy login is never passed on to the board (N6).
 
 ## Proof
 
