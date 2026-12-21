@@ -1,0 +1,172 @@
+# Plan 0001-esp32-jig: ESP32 development jig
+
+Spec: ./spec.md
+Tickets: ./tickets/
+
+The repo has no code yet. Everything below is new, except `Makefile`, `AGENTS.md` and `.gitignore`.
+
+## Files that change
+
+- `go.mod`, `Makefile`, `.golangci.yml`, `.gitignore`: one Go module, build and check targets  (ticket 01)
+- `cmd/jigd/`: the service, and `jigd token create|revoke|list` run on the Pi  (ticket 01)
+- `cmd/jig/`: the CLI  (ticket 01)
+- `internal/core/`: operation registry, results and error codes (01); hold, timeline, run store (02); bundle store (04); jobs (05)
+- `internal/httpapi/`: routes generated from the registry, token check, streams, uploads  (01, 02, 04)
+- `internal/cli/`: commands built from the jig's operation list, exit codes  (01, 02, 04)
+- `internal/drivers/drivers.go`: the one list where drivers are registered  (every driver ticket adds a line)
+- `internal/drivers/sample/`: sample driver, built into tests only  (02)
+- `internal/benchconfig/`: the bench config: boards, USB identity, chip, GPIO lines  (03)
+- `internal/drivers/board/`: serial recorder and reset (03), flash (05)
+- `internal/bundle/`: bundle format, and converters for the three build tools  (04)
+- `internal/proc/`: starts, watches and stops child programs  (05)
+- `internal/drivers/wifi/`: access point and isolation (07), client and HTTP requests (08), web proxy (09)
+- `internal/drivers/mqtt/`: broker  (10)
+- `internal/drivers/ble/`: device role (11), client role (12)
+- `internal/drivers/gpio/`: named lines  (15)
+- `firmware/testfw/`: PlatformIO test firmware, driven by serial commands, one source file per feature  (04, then 07, 08, 10, 11, 12, 15)
+- `deploy/`: `install.sh`, systemd unit, example bench config, pinned esptool download  (05, 06)
+- `test/pi/`: tests that run on the Pi with real hardware  (03 onwards)
+- `test/fullrun/`: the full run  (14, 16, 17)
+- `docs/`: upload guide, bench guide, generated operation reference, `installed-software.md`  (01, 06, 13)
+- `skills/jig/SKILL.md`, `sdlc/evals/jig-flash-unseen/`: the skill and its eval  (13)
+
+## Conventions fixed by this plan
+
+**Operations.** Names are `<driver>.<action>`, such as `serial.wait`. HTTP is `POST /v1/ops/<name>` with a JSON body. `GET /v1/ops`
+returns every operation with its JSON schemas. The CLI turns `wifi.ap-start` into `jig wifi ap-start` with flags from the input schema.
+A schema field can be marked secret; the core replaces its value before anything is logged or put on the timeline.
+
+**Two exceptions to JSON in, JSON out.** Bundles are uploaded as a raw body (`PUT /v1/bundles`), and run records are downloaded as an
+archive (`GET /v1/runs/<id>/record`). Live streams are one JSON object per line, with a heartbeat every 15 seconds so a proxy does
+not close them.
+
+**Hold.** Taking the hold returns a run ID. A changing request sends the run ID in `Jig-Run` as well as the token, so two agents
+sharing one token cannot both believe they hold the jig. The CLI keeps the run ID in a local state file.
+
+**Refusals and errors.** 401 for a token, 400 for bad input, 409 for a hold, mode or chip conflict, 503 when the jig could not act.
+CLI exit codes: 0 success, 1 jig error, 2 usage, 3 jig unreachable, 4 refused (401 and 409).
+
+**Bundle.** A tar with `manifest.json` first, then the images. Its ID is the SHA-256 of the manifest in a fixed form, which includes
+each image's own SHA-256, so archive timestamps do not change the ID.
+
+**Networks.** Ethernet is `192.168.2.0/24`. The test WiFi is `192.168.50.0/24`, configurable. The API listens on port 8080 and the web
+proxy on 8081, both on Ethernet only.
+
+## Facts about the Pi, checked 2026-12-21
+
+- `jescarri@192.168.2.97`, host `electrobench`, passwordless sudo. Pi 4 Model B, Debian 13, kernel 6.18, arm64, 24 GB free.
+- The D1 Mini is connected: CP2102, USB `10c4:ea60`, serial number `0001`. That serial number is the factory default, not unique, so
+  matching also needs the USB path when two boards share it.
+- NetworkManager manages `eth0` and `wlan0`. The system `wpa_supplicant` is running. Both radios are soft-blocked; no WiFi country is set.
+- Present: `dnsmasq`, `wpa_supplicant`, `iw`, `nft`, BlueZ 5.82. Missing: hostapd, mosquitto, esptool.
+- The mosquitto package starts its own broker on install; it must be disabled so the jig's broker can use the port.
+- The kernel has no `gpio-sim` module. Pi outputs keep their last level when the program that set them dies.
+
+## Order of work
+
+1. Skeleton, then the hold and the timeline: every driver depends on them  (01, 02)
+2. The riskiest hardware claim: boot log and no unwanted resets, on the D1 Mini  (03)
+3. Upload and flash. From here every ticket can flash its own test firmware  (04, 05)
+4. The Pi install, before any driver that needs its packages  (06)
+5. WiFi, web proxy, MQTT  (07, 08, 09, 10)
+6. Bluetooth  (11, 12)
+7. Skill, guides, and the full run without GPIO, unattended  (13, 14)
+8. Everything that needs Jesus's hands: GPIO with wiring, the full runs on the D1 Mini, then the bare WROOM-32E  (15, 16, 17)
+
+Can be built in parallel: 03 with 04; 06 with 02 to 05; 11 with 07 to 10. They share one Pi and one board, so their hardware checks take
+turns. Tickets that both add a line to `drivers.go`, or a file to the test firmware, may need a small merge.
+
+## Requirement coverage
+
+| Requirements | Ticket |
+| --- | --- |
+| R26, R28, R29, R30, N5 (address), N6 | 01 |
+| R23, R24, R25, R31, N5 (behind a proxy), N7 (runs) | 02 |
+| R6, R7, R8, R9, R27 (board), N1, N2 (timestamps), N8 (replug), N9 (boards) | 03 |
+| R1, R2, N7 (bundles), N10 | 04 |
+| R3, R4, R5, N4 | 05 |
+| R33, N8 (boot) | 06 |
+| R10, R11, R12, R15 | 07 |
+| R13, R14 | 08 |
+| R34 | 09 |
+| R16, R17, R18 | 10 |
+| R21, N9 (missing Bluetooth) | 11 |
+| R22 | 12 |
+| R32, R29 (reference) | 13 |
+| N3, N4 (measured) | 14 |
+| R19, R20, N2 (GPIO) | 15 |
+| Success criteria on the D1 Mini, then on the bare WROOM-32E | 16, 17 |
+
+R24 and R27 grow with each driver: every driver ticket adds its own safe state and health check.
+
+## Risks
+
+- **Opening the serial port resets the board.** Linux raises DTR and RTS together for a moment on open; the usual auto-reset circuit
+  should ignore that, but this is unproven. Noticed: ticket 03 opens the port 50 times and looks for boot text. Mitigation: it is the
+  first hardware ticket. If it fails, stop and return to the spec, because N1 depends on it.
+- **The install cuts off SSH** by changing NetworkManager. Noticed: `eth0` loses its address. Mitigation: only `wlan0` is changed, and a
+  timer on the Pi restores the old configuration unless the install confirms that SSH still works.
+- **Test WiFi traffic reaches the API, SSH or the home network.** Noticed: the test firmware tries those addresses and must fail.
+  Mitigation: a firewall that drops by default on `wlan0`, loaded before the radio starts.
+- **A board's own WiFi uses the same addresses as Ethernet**, or offers a default route. Mitigation: traffic to the board is bound to
+  `wlan0`, no route or DNS server is accepted, and overlapping addresses are a jig error.
+- **Child programs outlive a crashed jig** and hold the radio or a port. Mitigation: they are tied to the service's lifetime, and the safe
+  state at start stops leftovers. Ticket 05 kills the service to prove it.
+- **A crash leaves a GPIO line active**, because the Pi keeps output levels. Mitigation: systemd restarts the jig, which starts in the
+  safe state. The seconds in between are accepted.
+- **BlueZ behaves differently from our fake.** Mitigation: both BLE tickets are also proven against the real board.
+- **WiFi and Bluetooth slow each other**, or serial bytes are lost under load. Noticed: ticket 14 measures it. Mitigation: a missed limit
+  goes back to the spec, as the spec says.
+- **GPIO is proven late**, because it waits for wiring. Mitigation: line logic is tested with a fake in `make check`. The rest is
+  accepted: nothing else depends on GPIO.
+- **The token crosses the network unencrypted.** Accepted in the spec until Caddy is added.
+
+## Proof
+
+- Seams under test, agreed with Jesus:
+  - **HTTP API with fake drivers** (`make check`): results against errors, hold, expiry, tokens, timeline, jobs. Misses real devices.
+  - **CLI against that service** (`make check`): JSON output, exit codes, bundles from saved build output of the three tools.
+  - **Drivers with fake outside programs** (`make check`): a pseudo-terminal, a stub esptool, a real mosquitto on localhost, a fake BlueZ on
+    a private D-Bus, a fake GPIO line. Misses timing and radio behaviour.
+  - **On the Pi** (`make check-pi`): tests are compiled here, copied over SSH and run as root against the real radios, firewall and board.
+    There is no CI, so each PR includes the output.
+- Departure from the spec's testing decisions: no simulated GPIO chip, because the Pi's kernel lacks it. A fake line is used in
+  `make check`, and real wiring in ticket 15. Accepted by merging this plan.
+- Done when: `make check` and `make check-pi` pass, and the full run passes 10 times in a row on each board with nobody touching the bench.
+- Verification: per ticket, the verifier runs the CLI on this machine against the jig on the Pi and reads the saved run record.
+
+## Installed software
+
+Jesus allows installing what the work needs on the development machine and on the Pi, and wants a full report. Every ticket that installs
+something adds it to `docs/installed-software.md`: machine, name, version, source, why, what it changed in the system, and how to remove
+it. A ticket is not done while something it installed is missing there. Ticket 16 checks the report against both machines.
+
+The firmware on the D1 Mini today may be erased.
+
+## Wiring (Jesus, before ticket 15)
+
+| Name | Pi header pin | ESP32 pin | Setup |
+| --- | --- | --- | --- |
+| ground | 9 | GND | |
+| `button` | 11 (GPIO17) | IO25 | open-drain, active low, idle released |
+| `sensor` | 13 (GPIO27) | IO26 | push-pull, idle low |
+| `status` | 15 (GPIO22) | IO27 | input, driven by the board |
+
+A resistor of 330 Ω to 1 kΩ goes in series with each of the three signals. The same wires move to the bare WROOM-32E for ticket 17, which
+also needs the auto-reset circuit on the FTDI adapter.
+
+## Options not taken
+
+- `tinygo.org/x/bluetooth`: as a BLE device it does not report the board's reads or subscriptions, so they could not go on the timeline.
+  The driver talks to BlueZ over D-Bus with `godbus` instead.
+- Everything tested on the Pi: no check would pass while the Pi is off or in use.
+- Root tests in Docker, or `gpio-sim` on the development machine: they load kernel modules there.
+- GPIO before Bluetooth: it needs wiring, and work that needs Jesus goes last.
+- Fakes until the end: hardware surprises would come last.
+- The hold tied to the token alone: two agents sharing a token would disturb each other unnoticed.
+- The web proxy on the API's port: browser proxy requests do not pass through a normal reverse proxy such as Caddy.
+- 3 or 30 full runs: 3 often miss a fault that happens 1 time in 5; 30 take many hours. 10 catch a 1 in 4 fault with about 95% confidence.
+
+## Deviations
+
+<!-- Filled during build: when implementation departs from this plan, record it here in the same commit. -->
