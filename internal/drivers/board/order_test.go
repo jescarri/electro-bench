@@ -98,3 +98,18 @@ func TestJobsAreListed(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 }
+
+func TestASpeedTheAdapterCannotReachIsRefused(t *testing.T) {
+	b := newBench(t)
+	mini := b.plug("1-1.1")
+	jig := b.start()
+	connected(t, jig)
+	j := jig.Take()
+	if r := j.Op("serial.baud", `{"baud":3999999}`); r.Status != 503 || r.Error.Code != "baud_not_possible" || !strings.Contains(r.Error.Reason, "1000000") {
+		t.Errorf("%d %s", r.Status, r.Body)
+	}
+	if s := b.speed(mini); s != 74880 {
+		t.Errorf("the port stays at %d", s)
+	}
+	j.Observe("serial.baud", `{"baud":115200}`, nil)
+}

@@ -222,3 +222,28 @@ func TestOutputWhileThePortWasClosedIsNotReplayed(t *testing.T) {
 	_ = p.Close()
 	time.Sleep(1500 * time.Millisecond) // the board boots and prints meanwhile
 }
+
+func TestTheAdaptersRealSpeedIsChecked(t *testing.T) {
+	j := hold(t)
+	began := time.Now()
+	j.Observe("board.reset", "", nil)
+	j.Observe("serial.wait", `{"pattern":"testfw ready"}`, nil)
+	if r := j.Op("serial.baud", `{"baud":3999999}`); r.Error.Code != "baud_not_possible" {
+		t.Errorf("3999999 baud: %s", r.Body)
+	} else {
+		t.Log(r.Error.Reason)
+	}
+	for _, baud := range []int{9600, 115200, 460800, 921600, 74880} {
+		j.Observe("serial.baud", fmt.Sprintf(`{"baud":%d}`, baud), nil)
+	}
+	time.Sleep(time.Second)
+	var sent struct{ Position int64 }
+	j.Observe("serial.write", `{"text":"uptime","newline":true}`, &sent)
+	var up waited
+	j.Observe("serial.wait", fmt.Sprintf(`{"pattern":"uptime \\d+\\s","from":%d}`, sent.Position), &up)
+	var ms int64
+	_, _ = fmt.Sscanf(up.Match, "uptime %d", &ms)
+	if d := time.Since(began) - time.Duration(ms)*time.Millisecond; !up.Matched || d > time.Second {
+		t.Errorf("the board was reset, or does not answer: %+v", up)
+	}
+}

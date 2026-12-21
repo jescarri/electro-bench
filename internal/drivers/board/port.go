@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.bug.st/serial"
+	"golang.org/x/sys/unix"
 
 	"github.com/jescarri/electro-bench/internal/benchconfig"
 	"github.com/jescarri/electro-bench/internal/core"
@@ -22,6 +23,7 @@ type Port interface {
 	SetDTR(bool) error
 	SetRTS(bool) error
 	SetMode(*serial.Mode) error
+	Speed() (int, error) // the speed the adapter really uses
 }
 
 const readTimeout = 100 * time.Millisecond
@@ -35,7 +37,27 @@ func OpenPort(dev string, baud int) (Port, error) {
 	if err := p.SetReadTimeout(readTimeout); err != nil {
 		return nil, errors.Join(err, p.Close())
 	}
-	return p, nil
+	return &ttyPort{Port: p, dev: dev}, nil
+}
+
+type ttyPort struct {
+	serial.Port
+	dev string
+}
+
+// Speed asks the kernel, whose drivers put the real speed back into the port's settings. Opening a port that is
+// open already does not touch DTR and RTS.
+func (p *ttyPort) Speed() (int, error) {
+	fd, err := unix.Open(p.dev, unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	t, err := unix.IoctlGetTermios(fd, unix.TCGETS2)
+	if err != nil {
+		return 0, err
+	}
+	return int(t.Ospeed), nil
 }
 
 // connection owns the serial port. It opens it whenever the one known board is plugged in, and lends it to
@@ -305,8 +327,16 @@ func (c *connection) setBaud(id string, baud int) (int, error) {
 		if baud == 0 {
 			set = b.Baud
 		}
+		c.mu.Lock()
+		before := c.speed()
+		c.mu.Unlock()
 		if err := p.SetMode(&serial.Mode{BaudRate: set}); err != nil {
 			return core.Fail("baud_not_possible", "The serial adapter does not accept %d baud: %v", set, err)
+		}
+		// An adapter takes a speed it cannot reach without an error, and uses the nearest one. 3% off still works.
+		if real, err := p.Speed(); err == nil && (real < set-set*3/100 || real > set+set*3/100) {
+			_ = p.SetMode(&serial.Mode{BaudRate: before})
+			return core.Fail("baud_not_possible", "The serial adapter cannot do %d baud; the nearest is %d.", set, real)
 		}
 		c.mu.Lock()
 		c.baud = baud

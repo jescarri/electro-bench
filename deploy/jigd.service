@@ -11,6 +11,8 @@ StateDirectory=jig
 StateDirectoryMode=0700
 Restart=always
 RestartSec=1
+# Its own /tmp, which is deleted when it ends, also after a crash.
+PrivateTmp=yes
 # Everything the service started dies with it.
 KillMode=control-group
 

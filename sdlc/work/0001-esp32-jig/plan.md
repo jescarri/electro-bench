@@ -198,3 +198,6 @@ also needs the auto-reset circuit on the FTDI adapter.
 - `serial.write` has a `secret` input for passwords (N6). Other text sent to the board is on the timeline (R25) and in the service's log. The raw serial
   log is never changed, so it holds a password that the firmware prints itself.
 - Small additions: `jig login`, `job.list`, a label for `hold.take`, and `internal/auth/`, which holds the token file.
+- Go's `httputil.ReverseProxy` sometimes cuts a stream when the jig answers before the proxy has seen the end of the request body. The proxy in the test
+  therefore uses `EnableFullDuplex`. Whoever puts a proxy written in Go, such as Caddy, in front of the jig should test this under load.
+- `serial.baud` is refused when the adapter cannot get within 3% of the speed. The CP2102 takes any speed without an error.

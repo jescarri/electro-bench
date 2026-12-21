@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -124,4 +125,10 @@ func TestKillingTheServiceDuringAFlash(t *testing.T) {
 	}
 	again := hold(t)
 	flashed(t, again, startFlash(t, again, fw, ""))
+	// esptool unpacks 24 MB; the one that was killed must not leave them in the Pi's memory.
+	for _, pattern := range []string{"/tmp/_MEI*", "/tmp/jig-esptool-*", "/tmp/systemd-private-*-jigd.service-*/tmp/*"} {
+		if left, _ := filepath.Glob(pattern); len(left) > 0 {
+			t.Errorf("left behind: %v", left)
+		}
+	}
 }

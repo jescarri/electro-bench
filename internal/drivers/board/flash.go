@@ -76,6 +76,7 @@ type flashJob struct {
 	dev     string
 	board   *benchconfig.Board
 	job     *core.Job
+	tmp     string // where esptool unpacks itself
 }
 
 func (d *Driver) runFlash(ctx context.Context, job *core.Job, in flashIn, m bundle.Manifest, dir string) (flashOut, error) {
@@ -87,7 +88,13 @@ func (d *Driver) runFlash(ctx context.Context, job *core.Job, in flashIn, m bund
 	}
 	out.Board = b.ID
 	f := &flashJob{esptool: d.opts.Esptool, dev: dev, board: b, job: job}
-	flashErr := f.run(ctx, &out, in.Erase, m, dir)
+	// esptool is one file that unpacks itself, and leaves 24 MB behind when it is killed.
+	tmp, flashErr := os.MkdirTemp("", "jig-esptool-")
+	if flashErr == nil {
+		f.tmp = tmp
+		flashErr = f.run(ctx, &out, in.Erase, m, dir)
+		_ = os.RemoveAll(tmp)
+	}
 	job.Progress("reset", 0)
 	// The recorder gets the port back whatever happened. If it cannot, that is the better explanation for a
 	// failed flash too: the board was unplugged.
@@ -175,7 +182,7 @@ func (f *flashJob) call(ctx context.Context, limit time.Duration, args []string,
 	defer cancel()
 	all := append([]string{"--chip", "auto", "--port", f.dev, "--baud", strconv.Itoa(f.board.FlashBaud),
 		"--before", "default-reset", "--after", "no-reset"}, args...)
-	err := proc.Run(limited, f.esptool, all, line)
+	err := proc.Run(limited, f.esptool, all, line, "TMPDIR="+f.tmp)
 	var failed *proc.Failed
 	switch {
 	case err == nil:

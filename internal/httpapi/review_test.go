@@ -182,6 +182,11 @@ func TestOnAFullDiskTheHolderCanStillLetGo(t *testing.T) {
 	if r := jig.op("hold.take", ""); !r.OK {
 		t.Fatalf("take after the release: %s", r.body)
 	}
+	// The end of the first run is saved now that there is room.
+	var list struct{ Runs []core.RunInfo }
+	if err := json.Unmarshal(jig.op("run.list", "").Raw, &list); err != nil || list.Runs[0].ID != holder.run || list.Runs[0].Ended == nil {
+		t.Fatalf("%v %+v", err, list)
+	}
 }
 
 // fullDisk is a file system that can run out of space.
@@ -342,5 +347,39 @@ func TestASecondServiceDoesNotTouchTheFirstOnesUploads(t *testing.T) {
 	}
 	if _, err := os.Stat(upload); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRevokingATokenEndsItsStreams(t *testing.T) {
+	jig := startJig(t, core.Options{}, lamp{})
+	lines := jig.take().follow("run.follow", "")
+	<-lines
+	if err := jig.tokens.Revoke("agent"); err != nil {
+		t.Fatal(err)
+	}
+	last := ""
+	for timeout := time.After(5 * time.Second); ; {
+		select {
+		case l, open := <-lines:
+			if open {
+				last = l
+				continue
+			}
+			if !strings.Contains(last, `"code":"unauthorized"`) || !strings.Contains(last, `"status":401`) {
+				t.Fatalf("the stream ended with %s", last)
+			}
+			return
+		case <-timeout:
+			t.Fatal("the stream goes on")
+		}
+	}
+}
+
+func TestAPathThatIsNotCleanIsAJigError(t *testing.T) {
+	jig := startJig(t, core.Options{}, lamp{})
+	for _, path := range []string{"//v1/ops", "/v1/../v1/ops", "/v1/./ops", "/v1/ops/"} {
+		if r := jig.do(http.MethodGet, path, ""); r.status != 404 || r.Error.Code != "unknown_path" {
+			t.Errorf("%s: %d %s", path, r.status, r.body)
+		}
 	}
 }

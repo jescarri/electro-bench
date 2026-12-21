@@ -151,6 +151,13 @@ func (p *port) SetMode(m *serial.Mode) error {
 	return nil
 }
 
+// Speed acts like a CP2102, which takes any speed but reaches 1000000 baud at most, and others only nearly.
+func (p *port) Speed() (int, error) {
+	p.bench.mu.Lock()
+	defer p.bench.mu.Unlock()
+	return min(p.chip.baud+p.chip.baud/200, 1000000), nil
+}
+
 func (b *bench) speed(c *chip) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()

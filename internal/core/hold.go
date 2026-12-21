@@ -170,6 +170,7 @@ func (c *Core) take(_ context.Context, call *Call, in takeIn) (takeOut, error) {
 		s.Sync()
 	}
 	c.collect()
+	c.saveLate()
 	holder := call.Client
 	if in.Label != "" {
 		holder += " (" + in.Label + ")"
@@ -230,6 +231,21 @@ func (c *Core) saveRun(r *run) error {
 	return c.store.saveRun(info)
 }
 
+// saveLate saves the ended runs for which the disk had no room at the time.
+func (c *Core) saveLate() {
+	c.mu.Lock()
+	late := c.late
+	c.late = nil
+	c.mu.Unlock()
+	for _, r := range late {
+		if err := c.saveRun(r); err != nil {
+			c.mu.Lock()
+			c.late = append(c.late, r)
+			c.mu.Unlock()
+		}
+	}
+}
+
 // end ends a run: it stops the run's operations, reaches the safe state and saves the record.
 // c.life is held. self is the number of active operations that belong to the caller.
 func (c *Core) end(r *run, reason string, self int) []safeResult {
@@ -267,6 +283,11 @@ func (c *Core) end(r *run, reason string, self int) []safeResult {
 	if saved != nil { // the disk may be full: make room and try again
 		c.collect()
 		saved = c.saveRun(r)
+	}
+	if saved != nil {
+		c.mu.Lock()
+		c.late = append(c.late, r)
+		c.mu.Unlock()
 	}
 	if err := errors.Join(r.tl.close(), r.closeFiles(), saved); err != nil {
 		c.log.Error("the run's record is not complete", "run", id, "error", err)
@@ -348,6 +369,7 @@ func (c *Core) watchExpiry() {
 		}
 		if time.Since(collected) > time.Minute {
 			c.collect()
+			c.saveLate()
 			collected = time.Now()
 		}
 	}

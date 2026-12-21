@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -57,9 +58,7 @@ func New(cfg Config) http.Handler {
 	s.mux.HandleFunc("POST /v1/ops/{name}", s.operate)
 	s.mux.HandleFunc("PUT /v1/bundles", s.upload)
 	s.mux.HandleFunc("GET /v1/runs/{id}/record", s.runRecord)
-	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, core.Failed(core.NotFound("unknown_path", "The jig has no such path or method. GET /v1/ops lists what it offers.")))
-	})
+	s.mux.HandleFunc("/", unknownPath)
 	return http.HandlerFunc(s.authenticate)
 }
 
@@ -92,7 +91,35 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) {
 		reply(w, core.Failed(core.Unauthorized))
 		return
 	}
-	s.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientKey{}, name)))
+	if r.URL.Path != path.Clean(r.URL.Path) { // the mux would answer with a redirect
+		unknownPath(w, r)
+		return
+	}
+	ctx, cancel := context.WithCancelCause(context.WithValue(r.Context(), clientKey{}, name))
+	defer cancel(nil)
+	go s.watchToken(ctx, token, cancel)
+	s.mux.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// watchToken ends a request that is still running when its token is revoked, such as a stream.
+func (s *server) watchToken(ctx context.Context, token string, cancel context.CancelCauseFunc) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if _, ok, err := s.Tokens.Check(token); err == nil && !ok {
+			cancel(core.Unauthorized)
+			return
+		}
+	}
+}
+
+func unknownPath(w http.ResponseWriter, _ *http.Request) {
+	reply(w, core.Failed(core.NotFound("unknown_path", "The jig has no such path or method. GET /v1/ops lists what it offers.")))
 }
 
 func client(r *http.Request) string {

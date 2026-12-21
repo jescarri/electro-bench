@@ -81,6 +81,7 @@ type Core struct {
 	drained  *sync.Cond // an operation or job of the holder ended
 	run      *run
 	job      *Job               // the running job
+	late     []*run             // ended runs that are not saved as ended yet
 	unsaved  map[string]JobInfo // ended jobs that the disk had no room for
 	stopping bool
 }

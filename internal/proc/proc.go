@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -27,8 +28,8 @@ func (f *Failed) Unwrap() error { return f.Err }
 const tailLines = 6
 
 // Run runs a program until it ends and passes on every line it prints. A carriage return ends a line too,
-// as in progress bars. When ctx ends, the program and everything it started are killed.
-func Run(ctx context.Context, program string, args []string, line func(string)) error {
+// as in progress bars. When ctx ends, the program and everything it started are killed. env adds to the environment.
+func Run(ctx context.Context, program string, args []string, line func(string), env ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -37,6 +38,7 @@ func Run(ctx context.Context, program string, args []string, line func(string)) 
 	// killed; what it started ends with the systemd unit.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Env = append(os.Environ(), env...)
 	cmd.WaitDelay = 5 * time.Second
 	r, w := io.Pipe()
 	cmd.Stdout, cmd.Stderr = w, w

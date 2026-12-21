@@ -22,6 +22,7 @@ import (
 const stubEsptool = `#!/bin/bash
 dir=$(dirname "$0")
 echo "$*" >> "$dir/calls"
+mkdir "$TMPDIR/_MEI$$" && echo "$TMPDIR" >> "$dir/tmp" # the real one unpacks itself there, and cleans up unless it is killed
 step=other
 for a in "$@"; do case $a in flash-id | erase-flash | write-flash) step=$a ;; esac; done
 echo "esptool v5.7.0"
@@ -300,6 +301,11 @@ func TestAFlashOutlivesItsClientAndTheIdleTime(t *testing.T) {
 	}
 	f.killStub() // ends the flash
 	f.jig.Op("job.wait", `{"job":"`+started.Job+`"}`)
+	for _, dir := range strings.Fields(f.read("tmp")) {
+		if dir == os.TempDir() || fileExists(dir) {
+			t.Errorf("esptool's files are still in %s", dir)
+		}
+	}
 	clock.advance(9 * time.Minute)
 	if r := j.Op("board.reset", ""); !r.OK {
 		t.Fatalf("the idle time did not start at the end of the flash: %s", r.Body)
