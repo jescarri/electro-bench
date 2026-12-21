@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,19 +47,28 @@ type ttyPort struct {
 	dev string
 }
 
-// Speed asks the kernel, whose drivers put the real speed back into the port's settings. Opening a port that is
-// open already does not touch DTR and RTS.
+// Speed asks the kernel, whose drivers put the real speed back into the port's settings. It asks through the file that
+// is open already, because opening the port once more would raise DTR and RTS.
 func (p *ttyPort) Speed() (int, error) {
-	fd, err := unix.Open(p.dev, unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	files, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = unix.Close(fd) }()
-	t, err := unix.IoctlGetTermios(fd, unix.TCGETS2)
-	if err != nil {
-		return 0, err
+	for _, f := range files {
+		fd, err := strconv.Atoi(f.Name())
+		if err != nil {
+			continue
+		}
+		if to, _ := os.Readlink("/proc/self/fd/" + f.Name()); to != p.dev {
+			continue
+		}
+		t, err := unix.IoctlGetTermios(fd, unix.TCGETS2)
+		if err != nil {
+			return 0, err
+		}
+		return int(t.Ospeed), nil
 	}
-	return int(t.Ospeed), nil
+	return 0, fmt.Errorf("%s is not open", p.dev)
 }
 
 // connection owns the serial port. It opens it whenever the one known board is plugged in, and lends it to
@@ -198,7 +209,8 @@ const (
 // line can carry are such a replay, not output of the board.
 //
 // The speed is set a second time once that is over. A CP2102 that receives something while its port opens can lose the
-// first setting without a sign of it, and then everything the board prints is garbage.
+// first setting without a sign of it, and then everything the board prints is garbage. Seen when the driver was bound
+// again while the board printed.
 func probe(port Port, baud int) (first []byte, replay bool, err error) {
 	limit := 2*baud/10*int(probeTime/time.Millisecond)/1000 + 512
 	buf := make([]byte, 4096)

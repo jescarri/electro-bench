@@ -158,7 +158,8 @@ func Pack(chip string, flash Flash, images []Source) (Manifest, []byte, error) {
 	for i, s := range images {
 		add(m.Images[i].File(), s.Data)
 	}
-	return m, out.Bytes(), errors.Join(err, tw.Close())
+	err = errors.Join(err, tw.Close()) // before out.Bytes(): it writes the end of the archive
+	return m, out.Bytes(), err
 }
 
 // Invalid is an archive that is not a correct bundle.

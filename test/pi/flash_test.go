@@ -30,15 +30,30 @@ type job struct {
 	Error struct{ Code, Reason string }
 }
 
-// upload stores the test firmware, which check-pi.sh puts next to the tests, and more images if given.
+// upload stores the test firmware for the connected chip, which check-pi.sh puts next to the tests, and more
+// images if given.
 func upload(t *testing.T, j *jigtest.Jig, more ...bundle.Source) string {
 	t.Helper()
-	fw, err := os.ReadFile("testfw.bin")
+	var s status
+	j.Observe("board.status", "", &s)
+	f, err := os.Open("testfw-" + s.Chip + ".tar")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, archive, err := bundle.Pack("esp8266", bundle.Flash{Mode: "keep", Freq: "keep", Size: "keep"},
-		append([]bundle.Source{{Offset: 0, Data: fw}}, more...))
+	defer func() { _ = f.Close() }()
+	dir := t.TempDir()
+	fw, err := bundle.Unpack(f, dir, os.OpenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, im := range fw.Images {
+		data, err := os.ReadFile(filepath.Join(dir, im.File()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		more = append(more, bundle.Source{Offset: im.Offset, Data: data})
+	}
+	m, archive, err := bundle.Pack(fw.Chip, fw.Flash, more)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,9 +78,11 @@ func flashed(t *testing.T, j *jigtest.Jig, id string) job {
 	if done.State != "succeeded" {
 		t.Fatalf("%+v", done)
 	}
+	var s status
+	j.Observe("board.status", "", &s)
 	var first, banner waited
 	j.Observe("serial.wait", fmt.Sprintf(`{"pattern":%q,"from":%d}`, firstLine, done.Result.Position), &first)
-	j.Observe("serial.wait", fmt.Sprintf(`{"pattern":"electro-bench testfw on esp8266","from":%d}`, done.Result.Position), &banner)
+	j.Observe("serial.wait", fmt.Sprintf(`{"pattern":"electro-bench testfw on %s\\s","from":%d}`, s.Chip, done.Result.Position), &banner)
 	if !first.Matched || first.Position-done.Result.Position > 16 || !banner.Matched {
 		t.Fatalf("after the flash: %+v %+v", first, banner)
 	}

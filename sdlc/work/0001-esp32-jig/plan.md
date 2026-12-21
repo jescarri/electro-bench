@@ -171,10 +171,9 @@ also needs the auto-reset circuit on the FTDI adapter.
 
 <!-- Filled during build: when implementation departs from this plan, record it here in the same commit. -->
 
-- **The connected board is not an ESP32** (found 2026-12-21, before ticket 03). esptool reports an ESP8266EX with a 26 MHz crystal and 16 MB of
-  flash, MAC `c8:c9:a3:3b:19:70`, behind the CP2102 the plan calls the ESP32 D1 Mini. Tickets 01 to 05 are proven on it, because the jig treats the
-  chip as configuration (N9): bench config `chip: esp8266`, `baud: 74880`, the speed of its boot ROM. The ESP32 path is covered by saved build
-  output and the stub esptool only. Tickets 11, 12, 14 and 16 need a real ESP32, because an ESP8266 has no Bluetooth.
+- **Two boards were used** (2026-12-21). An ESP8266 D1 Mini (ESP8266EX, 16 MB, CP2102) was connected by mistake while tickets 01 to 05 were built.
+  Jesus then connected the ESP32 (ESP32-D0WDQ6-V3, 4 MB, MAC `94:b9:7e:fa:5a:a8`, CP2104 with serial number `02688343`), and `make check-pi` was run
+  again on it. The bench config lists both, so the jig accepts either one (N9). The ESP8266 has no Bluetooth: tickets 11, 12, 14 and 16 need the ESP32.
 - Tickets 01 to 05 are built on one branch and merged by one MR, at Jesus's request.
 - `deploy/fetch-esptool.sh` runs from `make deploy` (ticket 01) on, so the bench can be checked before ticket 05.
 - **The CP2102 replays old data** (ticket 03). When the board prints while the port is closed, this adapter sends its last packet again and again
@@ -186,7 +185,7 @@ also needs the auto-reset circuit on the FTDI adapter.
 - **PlatformIO reports less than planned** (ticket 04). `pio run` does not write `idedata.json`; `pio run -t idedata` does, and the CLI says so when the
   file is missing or older than `platformio.ini`. The file has no flash mode, speed or size, so such a bundle says `keep`: use what is in the image. For
   an ESP8266 it reports no offset at all; the CLI then uses 0, the only address that chip can start from. That is the one offset not taken from a build tool.
-- The test firmware has two environments, `d1_mini_esp8266` for the connected board and `d1_mini_esp32`. Only the first has run on hardware.
+- The test firmware has two environments, `d1_mini_esp8266` and `d1_mini_esp32`. `make check-pi` flashes the one for the connected chip.
 - One job runs at a time (ticket 05). The jig has one board, and no later ticket needs two jobs at once.
 - After a failed flash the jig also resets the board into its firmware, because esptool leaves it in the bootloader even when nothing was written.
 - `hold.release` is refused with `job_running` while a job runs, so that a release does not cut off a flash.
@@ -202,5 +201,8 @@ also needs the auto-reset circuit on the FTDI adapter.
   therefore uses `EnableFullDuplex`. Whoever puts a proxy written in Go, such as Caddy, in front of the jig should test this under load.
 - `serial.baud` is refused when the adapter cannot get within 3% of the speed. The CP2102 takes any speed without an error.
 - `serial.wait` with `$` at the end of its pattern takes a line without an end, such as a prompt, once the board has been quiet for 1 second.
-- **The CP2102 can lose its speed** (ticket 03). When it is plugged in again after the board printed, it ignored the first speed setting in 7 of 12
-  tries, and the log was garbage although the kernel reported the right speed. The driver therefore sets the speed twice; then it was right every time.
+- **The CP2102 can lose its speed** (ticket 03). In 7 of 12 simulated replugs while the board printed, it ignored the first speed setting, and the log was
+  garbage although the kernel reported the right speed. The driver therefore sets the speed twice; then it was right every time. That simulation only
+  unbound and bound the driver, which a real plug does not do, so it is not known whether pulling the cable causes this too.
+- The replug test resets the adapter's USB side before it binds the driver, as plugging in does. Without that, the first 64 bytes after a replug were
+  lost in 8 of 14 tries on the CP2104; with it in 0 of 24, and closing and opening the port alone lost nothing in 14 tries.

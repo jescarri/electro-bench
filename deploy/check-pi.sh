@@ -5,12 +5,14 @@ pi=$1
 shift
 cd "$(dirname "$0")/.."
 
-fw=firmware/testfw/.pio/build/d1_mini_esp8266/firmware.bin
-[[ -e $fw ]] || { echo "build the test firmware first: cd firmware/testfw && pio run -e d1_mini_esp8266" >&2; exit 1; }
+# The tests flash the bundle for the chip that is connected.
+for chip in esp8266 esp32; do
+  go run ./test/pi/pack firmware/testfw "d1_mini_$chip" >"bin/testfw-$chip.tar"
+done
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -tags pi -c -o bin/arm64/pi.test ./test/pi
 dir=$(ssh "$pi" mktemp -d)
 trap 'ssh "$pi" "sudo rm -rf $dir"' EXIT
 scp -q bin/arm64/pi.test "$pi:$dir/"
-scp -q "$fw" "$pi:$dir/testfw.bin"
+scp -q bin/testfw-*.tar "$pi:$dir/"
 # shellcheck disable=SC2029 # the folder and flags are meant to expand here
 ssh "$pi" "cd $dir && sudo ./pi.test -test.v -test.timeout 20m $*"

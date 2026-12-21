@@ -3,12 +3,16 @@
 package pi
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/jescarri/electro-bench/internal/drivers/board"
 	"github.com/jescarri/electro-bench/internal/jigtest"
@@ -151,7 +155,33 @@ func TestReplugging(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("unbind")
+	unplug := func() {
+		t.Helper()
+		write("unbind")
+	}
+	// Plugging in resets the adapter's USB side, but "bind" alone does not. Without it the two sides can disagree on
+	// the parity of the next packet, and the first 64 bytes from the board are lost.
+	plug := func() {
+		t.Helper()
+		var at [2]int
+		for i, name := range []string{"busnum", "devnum"} {
+			b, err := os.ReadFile(filepath.Join("/sys/bus/usb/devices", path, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			at[i], _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		f, err := os.OpenFile(fmt.Sprintf("/dev/bus/usb/%03d/%03d", at[0], at[1]), os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const usbdevfsReset = 'U'<<8 | 20
+		if err := errors.Join(unix.IoctlSetInt(int(f.Fd()), usbdevfsReset, 0), f.Close()); err != nil {
+			t.Fatal(err)
+		}
+		write("bind")
+	}
+	unplug()
 	bound := false
 	defer func() {
 		if !bound {
@@ -165,7 +195,7 @@ func TestReplugging(t *testing.T) {
 	if r := j.Op("health", ""); !strings.Contains(r.Body, `"name":"board","usable":false`) {
 		t.Errorf("unplugged: %s", r.Body)
 	}
-	write("bind")
+	plug()
 	bound = true
 	ready(t, j)
 	// A CP2102 that is unplugged while the board prints can lose its speed when it comes back. Without the remedy
@@ -176,13 +206,15 @@ func TestReplugging(t *testing.T) {
 		var w waited
 		j.Observe("serial.wait", fmt.Sprintf(`{"pattern":%q,"from":%d,"timeout_ms":2000}`, firstLine, reset.Position), &w)
 		if !w.Matched {
-			t.Fatalf("no boot line after plugging in again, round %d", i)
+			var log struct{ Text string }
+			j.Observe("serial.read", fmt.Sprintf(`{"from":%d}`, reset.Position), &log)
+			t.Fatalf("no boot line after plugging in again, round %d: %q", i, log.Text)
 		}
 		j.Observe("board.reset", "", nil)
 		time.Sleep(time.Duration(10+7*i) * time.Millisecond)
-		write("unbind")
+		unplug()
 		time.Sleep(time.Second)
-		write("bind")
+		plug()
 		ready(t, j)
 	}
 }
@@ -212,6 +244,10 @@ func TestOutputWhileThePortWasClosedIsNotReplayed(t *testing.T) {
 		h.Observe("serial.write", `{"text":"uptime","newline":true}`, nil)
 		var up waited
 		h.Observe("serial.wait", `{"pattern":"uptime \\d+","from":0}`, &up)
+		if !up.Matched {
+			t.Error("the board does not answer")
+			return
+		}
 		var ms int64
 		_, _ = fmt.Sscanf(up.Match, "uptime %d", &ms)
 		ran := time.Since(reset)
@@ -235,6 +271,8 @@ func TestOutputWhileThePortWasClosedIsNotReplayed(t *testing.T) {
 
 func TestTheAdaptersRealSpeedIsChecked(t *testing.T) {
 	j := hold(t)
+	var s status
+	j.Observe("board.status", "", &s)
 	began := time.Now()
 	j.Observe("board.reset", "", nil)
 	j.Observe("serial.wait", `{"pattern":"testfw ready"}`, nil)
@@ -243,7 +281,7 @@ func TestTheAdaptersRealSpeedIsChecked(t *testing.T) {
 	} else {
 		t.Log(r.Error.Reason)
 	}
-	for _, baud := range []int{9600, 115200, 460800, 921600, 74880} {
+	for _, baud := range []int{9600, 115200, 460800, 921600, s.Baud} {
 		j.Observe("serial.baud", fmt.Sprintf(`{"baud":%d}`, baud), nil)
 	}
 	time.Sleep(time.Second)
@@ -256,4 +294,40 @@ func TestTheAdaptersRealSpeedIsChecked(t *testing.T) {
 	if d := time.Since(began) - time.Duration(ms)*time.Millisecond; !up.Matched || d > time.Second {
 		t.Errorf("the board was reset, or does not answer: %+v", up)
 	}
+	if bits := modemLines(t); bits&(unix.TIOCM_DTR|unix.TIOCM_RTS) != 0 {
+		t.Errorf("changing the speed raised DTR or RTS, which reset the board: %#x", bits)
+	}
+}
+
+// modemLines reads the state of DTR and RTS through the service's own file, because opening the port raises both.
+func modemLines(t *testing.T) int {
+	t.Helper()
+	pid, err := strconv.Atoi(command(t, "systemctl", "show", "--property=MainPID", "--value", "jigd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", pid))
+	for _, file := range files {
+		if to, _ := os.Readlink(file); !strings.HasPrefix(to, "/dev/ttyUSB") {
+			continue
+		}
+		n, _ := strconv.Atoi(filepath.Base(file))
+		proc, err := unix.PidfdOpen(pid, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = unix.Close(proc) }()
+		fd, err := unix.PidfdGetfd(proc, n, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		bits, err := unix.IoctlGetInt(fd, unix.TIOCMGET)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bits
+	}
+	t.Fatal("the service has no serial port open")
+	return 0
 }

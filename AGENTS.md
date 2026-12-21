@@ -7,7 +7,7 @@ An ESP32 AI harness for autonomous hardware development, bridging the physical w
 - Check everything: `make check` (must pass before any MR)
 - Build the CLI for this machine and the service for the Pi: `make build` (output in `bin/`)
 - Put the service on the Pi and start it: `make deploy`
-- Build the test firmware: `cd firmware/testfw && pio run -e d1_mini_esp8266 && pio run -e d1_mini_esp8266 -t idedata`
+- Build the test firmware for both boards: `cd firmware/testfw && pio run && pio run -t idedata`
 - Tests on the real Pi and board: `make check-pi`. They reset and flash the board, so one person or agent at a time.
 
 ## Conventions
@@ -35,7 +35,9 @@ This repo follows the AI-native SDLC in `sdlc/PROCESS.md`: one artifact and one 
 
 ## Things agents get wrong
 
-- The board connected today is an ESP8266, not an ESP32: its boot ROM prints at 74880 baud, and it has no Bluetooth.
+- Two boards share the bench, one at a time: an ESP32 and an ESP8266. Ask `jig board status` which one is connected. The ESP8266's boot ROM
+  prints at 74880 baud, and it has no Bluetooth.
+- Opening a serial port that is already open raises DTR and RTS, also for a program that only wants to look.
 - Do not close the serial port while the board prints: its CP2102 replays the last packet when the port opens again (`probe` in
   `internal/drivers/board/port.go`).
 
