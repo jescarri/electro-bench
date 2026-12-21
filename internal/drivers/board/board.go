@@ -182,7 +182,7 @@ type writeIn struct {
 	Board  string `json:"board,omitempty" jsonschema:"board ID; default the connected board"`
 	Text   string `json:"text,omitempty" jsonschema:"text to send as it is; no line end is added unless newline is set"`
 	Base64 string `json:"base64,omitempty" jsonschema:"bytes to send, instead of text"`
-	Secret string `json:"secret,omitempty" jig:"secret" jsonschema:"text to send, instead of text, that is kept out of the log and the timeline; if the board prints it, the raw serial log still has it"`
+	Secret string `json:"secret,omitempty" jig:"secret" jsonschema:"text to send, instead of text, that is kept out of the log and the timeline, also when the board echoes it. Send only the password itself; if the board prints it, the raw serial log still has it"`
 	Line   bool   `json:"newline,omitempty" jsonschema:"send a line feed after it"`
 }
 

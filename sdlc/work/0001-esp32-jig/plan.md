@@ -202,3 +202,5 @@ also needs the auto-reset circuit on the FTDI adapter.
   therefore uses `EnableFullDuplex`. Whoever puts a proxy written in Go, such as Caddy, in front of the jig should test this under load.
 - `serial.baud` is refused when the adapter cannot get within 3% of the speed. The CP2102 takes any speed without an error.
 - `serial.wait` with `$` at the end of its pattern takes a line without an end, such as a prompt, once the board has been quiet for 1 second.
+- **The CP2102 can lose its speed** (ticket 03). When it is plugged in again after the board printed, it ignored the first speed setting in 7 of 12
+  tries, and the log was garbage although the kernel reported the right speed. The driver therefore sets the speed twice; then it was right every time.

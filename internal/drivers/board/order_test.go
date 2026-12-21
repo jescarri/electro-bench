@@ -221,3 +221,18 @@ func TestChangingTheSpeedWhileTheBoardIsPluggedInAndOut(t *testing.T) {
 	wg.Wait()
 	connected(t, jig)
 }
+
+func TestAnAdapterThatLosesItsSpeedWhileOpeningGetsItAgain(t *testing.T) {
+	for _, printing := range []bool{true, false} {
+		b := newBench(t)
+		mini := b.plug("1-1.1")
+		mini.forgets = true
+		if printing {
+			mini.print(t, "boot output\r\n")
+		}
+		connected(t, b.start())
+		if s := b.speed(mini); s != 74880 {
+			t.Errorf("printing=%v: the adapter runs at %d baud", printing, s)
+		}
+	}
+}

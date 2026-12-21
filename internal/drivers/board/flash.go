@@ -192,7 +192,7 @@ func (f *flashJob) call(ctx context.Context, limit time.Duration, args []string,
 	case limited.Err() != nil:
 		return core.Fail("flash_failed", "esptool %s did not finish within %s.", args[0], limit)
 	case errors.As(err, &failed):
-		return core.Fail("flash_failed", "esptool %s failed: %s", args[0], failed.Tail)
+		return core.Fail("flash_failed", "esptool %s failed (%v): %s", args[0], failed.Err, failed.Tail)
 	}
 	return core.Fail("flash_failed", "esptool %s failed: %v", args[0], err)
 }

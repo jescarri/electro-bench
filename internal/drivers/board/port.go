@@ -196,11 +196,15 @@ const (
 // overwritten, so it is dropped: the log starts when the port opens. A CP2102 that received something while its port was
 // closed sends that again and again, at USB speed, until the board prints something new. More bytes than the
 // line can carry are such a replay, not output of the board.
+//
+// The speed is set a second time once that is over. A CP2102 that receives something while its port opens can lose the
+// first setting without a sign of it, and then everything the board prints is garbage.
 func probe(port Port, baud int) (first []byte, replay bool, err error) {
 	limit := 2*baud/10*int(probeTime/time.Millisecond)/1000 + 512
 	buf := make([]byte, 4096)
 	opened := time.Now()
 	total := 0
+	settled := false
 	for time.Since(opened) < probeTime {
 		n, err := port.Read(buf)
 		if err != nil {
@@ -209,11 +213,21 @@ func probe(port Port, baud int) (first []byte, replay bool, err error) {
 		if total += n; time.Since(opened) < settleTime {
 			continue
 		}
+		if !settled {
+			settled = true
+			if err := port.SetMode(&serial.Mode{BaudRate: baud}); err != nil {
+				return nil, false, err
+			}
+			continue // these bytes came at the old speed
+		}
 		if first = append(first, buf[:n]...); total > limit {
 			return first, true, nil
 		}
 	}
-	return first, false, nil
+	if !settled { // the board was silent all the time
+		err = port.SetMode(&serial.Mode{BaudRate: baud})
+	}
+	return first, false, err
 }
 
 // setWhy keeps the reason why there is no port, and tells who waits for serial output. c.mu is held.

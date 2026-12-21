@@ -168,11 +168,22 @@ func TestReplugging(t *testing.T) {
 	write("bind")
 	bound = true
 	ready(t, j)
-	j.Observe("board.reset", "", nil)
-	var w waited
-	j.Observe("serial.wait", fmt.Sprintf(`{"pattern":%q}`, firstLine), &w)
-	if !w.Matched {
-		t.Error("no boot line after plugging in again")
+	// A CP2102 that is unplugged while the board prints can lose its speed when it comes back. Without the remedy
+	// that happens about every second time.
+	for i := range 10 {
+		var reset struct{ Position int64 }
+		j.Observe("board.reset", "", &reset)
+		var w waited
+		j.Observe("serial.wait", fmt.Sprintf(`{"pattern":%q,"from":%d,"timeout_ms":2000}`, firstLine, reset.Position), &w)
+		if !w.Matched {
+			t.Fatalf("no boot line after plugging in again, round %d", i)
+		}
+		j.Observe("board.reset", "", nil)
+		time.Sleep(time.Duration(10+7*i) * time.Millisecond)
+		write("unbind")
+		time.Sleep(time.Second)
+		write("bind")
+		ready(t, j)
 	}
 }
 

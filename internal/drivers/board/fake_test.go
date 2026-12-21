@@ -39,6 +39,7 @@ type chip struct {
 	dtr, rts bool
 	resets   []string
 	baud     int
+	forgets  bool // the adapter loses the speed it is given while its port opens
 	replay   bool // the adapter sends its last packet again and again, until it is reset
 }
 
@@ -112,6 +113,9 @@ func (b *bench) open(dev string, baud int) (board.Port, error) {
 	defer b.mu.Unlock()
 	b.opens++
 	b.chips[dev].baud = baud
+	if b.chips[dev].forgets {
+		b.chips[dev].baud = 9600
+	}
 	return &port{Port: p, bench: b, chip: b.chips[dev]}, p.SetReadTimeout(50 * time.Millisecond)
 }
 
