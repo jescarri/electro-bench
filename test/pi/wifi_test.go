@@ -68,7 +68,7 @@ func testfw(t *testing.T, j *jigtest.Jig, command string) {
 	ask(t, j, "help", `(?m)^\s+`+regexp.QuoteMeta(command)+` `, 3*time.Second)
 }
 
-// tcpTry has the board open a TCP connection. A refused connection ends at once; a dropped one after 3 s.
+// tcpTry has the board open a TCP connection. A refused connection ends at once; a dropped one after 1.5 s.
 func tcpTry(t *testing.T, j *jigtest.Jig, host string, port int) (connected bool, ms int) {
 	t.Helper()
 	g := ask(t, j, fmt.Sprintf("tcp-try %s %d", host, port),
@@ -82,7 +82,7 @@ func reachable(t *testing.T, j *jigtest.Jig, host string, port int) bool {
 	t.Helper()
 	ok, ms := tcpTry(t, j, host, port)
 	t.Logf("board to %s:%d: connected %v after %d ms", host, port, ok, ms)
-	return ok || ms < 2000
+	return ok || ms < 1000
 }
 
 func randomSSID() (ssid, password string) {

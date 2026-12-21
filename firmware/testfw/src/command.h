@@ -14,3 +14,14 @@ struct Command {
   Command *next;
   static Command *first;
 };
+
+// Work a feature does in every turn of the main loop, such as serving web requests:
+//
+//   static Loop web([] { server.handleClient(); });
+struct Loop {
+  using Run = void (*)();
+  explicit Loop(Run run);
+  Run run;
+  Loop *next;
+  static Loop *first;
+};

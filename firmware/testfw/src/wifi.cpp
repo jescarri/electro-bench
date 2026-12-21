@@ -40,10 +40,10 @@ static Command tcpTry("tcp-try", "<host> <port>: try a TCP connection and say ho
   WiFiClient client;
   unsigned long start = millis();
 #if defined(ESP8266)
-  client.setTimeout(3000);
+  client.setTimeout(1500);
   bool ok = client.connect(host.c_str(), port);
 #else
-  bool ok = client.connect(host.c_str(), port, 3000);
+  bool ok = client.connect(host.c_str(), port, 1500);
 #endif
   Serial.printf("tcp-try %s %d %s after %lu ms\n", host.c_str(), port, ok ? "connected" : "failed", millis() - start);
   client.stop();

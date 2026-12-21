@@ -220,3 +220,10 @@ also needs the auto-reset circuit on the FTDI adapter.
   `--wifi-network`).
 - The driver tests use the test binary itself as fake hostapd, dnsmasq and wpa_supplicant, started under those names, and a fake for the
   commands that change the Pi's network (`ip`, `nft`, sysctl). What the firewall lets through is proven on the Pi only.
+- **WiFi client** (ticket 08). wpa_supplicant reports a wrong password or a network it cannot find only on its control socket, not on its
+  output, so the driver attaches to that socket. The network is disabled in its file until the jig listens, and the file holds the key derived
+  from the password, not the password. The address comes from `github.com/insomniacslk/dhcp` (`nclient4`), which takes the address and its
+  network and nothing else. The lease is not renewed; a board's access point leases for an hour or more, longer than a run.
+- `wifi.http` follows redirects, each checked by the destination rule like the first address, unless `no_redirect` is set. It accepts
+  `https://` without checking the certificate, because boards make their own. The destination rule is `Driver.Destination` and the dialer
+  built on it, `Driver.Dialer`, which ticket 09 uses; the dialer binds to `wlan0`.

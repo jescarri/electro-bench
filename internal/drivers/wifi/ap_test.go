@@ -106,7 +106,7 @@ func TestTheFirewallIsLoadedBeforeTheRadioStarts(t *testing.T) {
 			t.Fatalf("hostapd.conf lacks %q:\n%s", want, conf)
 		}
 	}
-	if fi, err := os.Stat(filepath.Join(f.dir, "run", "hostapd.conf")); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(filepath.Join(f.run, "hostapd.conf")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("hostapd.conf: %v %v", fi.Mode(), err)
 	}
 }
@@ -138,7 +138,7 @@ func TestInternetAccessSwitchesWithoutRestartingTheAccessPoint(t *testing.T) {
 	f := newFakes(t)
 	j, _ := startJig(t, f, nil)
 	j.Observe("wifi.ap-start", apInput, nil)
-	resolv := filepath.Join(f.dir, "run", "resolv.conf")
+	resolv := filepath.Join(f.run, "resolv.conf")
 	if b, _ := os.ReadFile(resolv); len(b) != 0 {
 		t.Fatalf("DNS is passed on with internet off: %q", b)
 	}

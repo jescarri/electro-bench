@@ -7,6 +7,10 @@ Command::Command(const char *name, const char *help, Run run) : name(name), help
   first = this;
 }
 
+Loop *Loop::first = nullptr;
+
+Loop::Loop(Run run) : run(run), next(first) { first = this; }
+
 #if defined(ESP8266)
 static const char *const chip = "esp8266";
 #else
@@ -41,6 +45,7 @@ void setup() {
 }
 
 void loop() {
+  for (Loop *l = Loop::first; l; l = l->next) l->run();
   static String line;
   while (Serial.available()) {
     char c = static_cast<char>(Serial.read());

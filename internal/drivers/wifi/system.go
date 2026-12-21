@@ -2,6 +2,8 @@ package wifi
 
 import (
 	"context"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +19,8 @@ type System interface {
 	Sysctl(name, value string) (old string, err error)
 	// HasInterface reports whether a network interface exists.
 	HasInterface(name string) bool
+	// Addresses lists the IPv4 addresses of an interface, with their networks.
+	Addresses(name string) ([]netip.Prefix, error)
 }
 
 // Host is the real Pi.
@@ -46,4 +50,26 @@ func (Host) Sysctl(name, value string) (string, error) {
 func (Host) HasInterface(name string) bool {
 	_, err := os.Stat(filepath.Join("/sys/class/net", filepath.Base(name)))
 	return err == nil
+}
+
+// Addresses implements System.
+func (Host) Addresses(name string) ([]netip.Prefix, error) {
+	i, err := net.InterfaceByName(name)
+	if err != nil {
+		return nil, err
+	}
+	addrs, err := i.Addrs()
+	if err != nil {
+		return nil, err
+	}
+	var list []netip.Prefix
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(n.IP.To4()); ok {
+				bits, _ := n.Mask.Size()
+				list = append(list, netip.PrefixFrom(ip, bits))
+			}
+		}
+	}
+	return list, nil
 }

@@ -199,13 +199,17 @@ func (d *Driver) startAP(ctx context.Context, in apIn) (*accessPoint, error) {
 	return ap, nil
 }
 
-// prepareInterface gives the WiFi interface one address and no IPv6, so that no IPv6 path gets around the firewall.
+// prepareInterface gives the WiFi interface one address, if addr is valid, and no IPv6, so that no IPv6 path gets around the firewall.
 func (d *Driver) prepareInterface(ctx context.Context, addr netip.Prefix) error {
 	iface := d.opts.Interface
 	if _, err := d.opts.System.Sysctl("net/ipv6/conf/"+iface+"/disable_ipv6", "1"); err != nil {
 		return fmt.Errorf("cannot turn IPv6 off on %s: %w", iface, err)
 	}
-	for _, args := range [][]string{{"addr", "flush", "dev", iface}, {"addr", "add", addr.String(), "dev", iface}, {"link", "set", iface, "up"}} {
+	steps := [][]string{{"addr", "flush", "dev", iface}}
+	if addr.IsValid() {
+		steps = append(steps, []string{"addr", "add", addr.String(), "dev", iface})
+	}
+	for _, args := range append(steps, []string{"link", "set", iface, "up"}) {
 		if out, err := d.opts.System.Command(ctx, "ip", args...); err != nil {
 			return fmt.Errorf("ip %s: %w %s", strings.Join(args, " "), err, out)
 		}

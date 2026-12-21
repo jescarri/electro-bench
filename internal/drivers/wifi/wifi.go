@@ -36,6 +36,10 @@ type Options struct {
 	Iw            string
 	System        System
 	Resolvers     func() ([]string, error) // the Pi's DNS servers, for internet access; default from /etc/resolv.conf
+	// DHCP asks for an address in client mode; default a DHCP client in the jig that takes only the address.
+	DHCP func(ctx context.Context, iface string) (netip.Prefix, error)
+	// Bind is the interface that requests to the board are bound to; default Interface. "-" binds to none.
+	Bind string
 }
 
 // Driver implements core.Driver.
@@ -49,6 +53,7 @@ type Driver struct {
 	mu        sync.Mutex
 	mode      string
 	ap        *accessPoint
+	station   *station
 	lastError *core.Error // why the WiFi went off by itself
 }
 
@@ -87,6 +92,12 @@ func New(opts Options) *Driver {
 	}
 	if opts.System == nil {
 		opts.System = Host{}
+	}
+	if opts.DHCP == nil {
+		opts.DHCP = dhcpAddress
+	}
+	if opts.Bind == "" {
+		opts.Bind = opts.Interface
 	}
 	if opts.Resolvers == nil {
 		opts.Resolvers = func() ([]string, error) { return resolvers("/etc/resolv.conf") }
@@ -143,11 +154,14 @@ func (d *Driver) Safe(ctx context.Context) error {
 // off ends any mode and puts the network back. Called with change held.
 func (d *Driver) off(ctx context.Context, why string) error {
 	d.mu.Lock()
-	mode, ap := d.mode, d.ap
-	d.mode, d.ap = modeOff, nil
+	mode, ap, st := d.mode, d.ap, d.station
+	d.mode, d.ap, d.station = modeOff, nil, nil
 	d.mu.Unlock()
 	if ap != nil {
 		ap.stop()
+	}
+	if st != nil {
+		st.stop()
 	}
 	err := d.restoreNetwork(ctx)
 	if mode != modeOff {
@@ -217,9 +231,10 @@ func resolvers(path string) ([]string, error) {
 }
 
 type statusOut struct {
-	Mode      string      `json:"mode" enum:"off,access_point,client"`
-	AP        *apStatus   `json:"access_point,omitempty"`
-	LastError *core.Error `json:"last_error,omitempty" jsonschema:"why the WiFi went off by itself, if it did"`
+	Mode      string        `json:"mode" enum:"off,access_point,client"`
+	AP        *apStatus     `json:"access_point,omitempty"`
+	Client    *clientStatus `json:"client,omitempty"`
+	LastError *core.Error   `json:"last_error,omitempty" jsonschema:"why the WiFi went off by itself, if it did"`
 }
 
 func (d *Driver) status(context.Context, *core.Call, struct{}) (statusOut, error) {
@@ -229,6 +244,10 @@ func (d *Driver) status(context.Context, *core.Call, struct{}) (statusOut, error
 	if d.ap != nil {
 		s := d.ap.status()
 		out.AP = &s
+	}
+	if d.station != nil {
+		s := d.station.status()
+		out.Client = &s
 	}
 	return out, nil
 }
@@ -253,5 +272,8 @@ func (d *Driver) Operations() []core.Operation {
 		core.Op("wifi.off", "Turn the WiFi off, whatever its mode.", d.turnOff, core.Hold),
 		core.Op("wifi.ap-start", "Start an access point for the board. Internet access is off unless asked for.", d.apStart, core.Hold),
 		core.Op("wifi.internet", "Switch internet access for the access point on or off. The devices stay connected.", d.internet, core.Hold),
+		core.Op("wifi.scan", "List the WiFi networks the Pi sees. Not in access point mode.", d.scan, core.Hold),
+		core.Op("wifi.join", "Join the board's own WiFi network as a client, and take an address there.", d.join, core.Hold),
+		core.Op("wifi.http", "Send an HTTP request to a device on the test WiFi, in either mode, and return its answer.", d.request, core.Hold),
 	}
 }

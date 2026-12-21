@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,6 +71,14 @@ func fakeProgram(name string, args []string) int {
 	if r := ready[name]; r != "" {
 		fmt.Println(r)
 	}
+	var events func(string)
+	if name == "wpa_supplicant" {
+		var err error
+		if events, err = fakeControl(dir, args, record["file"]); err != nil {
+			fmt.Println("fake control socket:", err)
+			return 8
+		}
+	}
 	// Only what is said after this start counts.
 	old, _ := os.ReadFile(filepath.Join(dir, name+".say"))
 	said := strings.Count(string(old), "\n")
@@ -80,17 +90,77 @@ func fakeProgram(name string, args []string) int {
 				fmt.Println("terminating")
 				return 3
 			}
+			if events != nil && strings.HasPrefix(lines[said], "<") {
+				events(lines[said])
+				continue
+			}
 			fmt.Println(lines[said])
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 }
 
+// fakeControl serves wpa_supplicant's control socket. After ENABLE_NETWORK it sends the events in wpa_supplicant.script;
+// it returns a function that sends more.
+func fakeControl(dir string, args []string, conf any) (func(string), error) {
+	text, _ := conf.(string)
+	ctrl := ""
+	for l := range strings.Lines(text) {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "ctrl_interface="); ok {
+			ctrl = v
+		}
+	}
+	iface := args[slices.Index(args, "-i")+1]
+	if err := os.MkdirAll(ctrl, 0o700); err != nil {
+		return nil, err
+	}
+	_ = os.Remove(filepath.Join(ctrl, iface))
+	conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: filepath.Join(ctrl, iface), Net: "unixgram"})
+	if err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	var peers []*net.UnixAddr
+	send := func(ev string) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, p := range peers {
+			_, _ = conn.WriteToUnix([]byte(ev), p)
+		}
+	}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, from, err := conn.ReadFromUnix(buf)
+			if err != nil {
+				return
+			}
+			switch string(buf[:n]) {
+			case "ATTACH":
+				mu.Lock()
+				peers = append(peers, from)
+				mu.Unlock()
+			case "ENABLE_NETWORK 0":
+				b, _ := os.ReadFile(filepath.Join(dir, "wpa_supplicant.script"))
+				_, _ = conn.WriteToUnix([]byte("OK\n"), from)
+				for l := range strings.Lines(string(b)) {
+					send(strings.TrimSpace(l))
+				}
+				continue
+			}
+			_, _ = conn.WriteToUnix([]byte("OK\n"), from)
+		}
+	}()
+	return send, nil
+}
+
 // fakes are the outside programs and the Pi's network for one test.
 type fakes struct {
-	t   *testing.T
-	dir string
-	sys *fakeSystem
+	t    *testing.T
+	dir  string
+	sys  *fakeSystem
+	run  string // the driver's folder
+	dhcp func(context.Context, string) (netip.Prefix, error)
 }
 
 func newFakes(t *testing.T) *fakes {
@@ -105,14 +175,42 @@ func newFakes(t *testing.T) *fakes {
 			t.Fatal(err)
 		}
 	}
-	return &fakes{t: t, dir: dir, sys: &fakeSystem{sysctl: map[string]string{}}}
+	// Unix socket paths are short; test names are not.
+	run, err := os.MkdirTemp("", "wifi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(run) })
+	f := &fakes{t: t, dir: dir, run: run, sys: &fakeSystem{sysctl: map[string]string{}, uplink: []netip.Prefix{netip.MustParsePrefix("192.168.2.97/24")}}}
+	f.dhcp = func(context.Context, string) (netip.Prefix, error) {
+		return netip.MustParsePrefix("192.168.4.2/24"), nil
+	}
+	return f
+}
+
+// script sets the events the fake wpa_supplicant sends once the network is enabled.
+func (f *fakes) script(events ...string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, "wpa_supplicant.script"), []byte(strings.Join(events, "\n")+"\n"), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// once makes the next runs of a fake print text and end.
+func (f *fakes) once(name, text string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, name+".once"), []byte(text), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *fakes) options() wifi.Options {
 	return wifi.Options{
-		Dir: filepath.Join(f.dir, "run"), Hostapd: filepath.Join(f.dir, "hostapd"), Dnsmasq: filepath.Join(f.dir, "dnsmasq"),
+		Dir: f.run, Hostapd: filepath.Join(f.dir, "hostapd"), Dnsmasq: filepath.Join(f.dir, "dnsmasq"),
 		WpaSupplicant: filepath.Join(f.dir, "wpa_supplicant"), Iw: filepath.Join(f.dir, "iw"), System: f.sys,
 		Resolvers: func() ([]string, error) { return []string{"10.10.20.2"}, nil },
+		DHCP:      func(ctx context.Context, iface string) (netip.Prefix, error) { return f.dhcp(ctx, iface) },
+		Bind:      "lo",
 	}
 }
 
@@ -172,6 +270,7 @@ type fakeSystem struct {
 	up       bool
 	sysctl   map[string]string
 	failNft  bool
+	uplink   []netip.Prefix
 }
 
 func (s *fakeSystem) Command(_ context.Context, program string, args ...string) (string, error) {
@@ -213,6 +312,13 @@ func (s *fakeSystem) Sysctl(name, value string) (string, error) {
 }
 
 func (s *fakeSystem) HasInterface(name string) bool { return name == "wlan0" || name == "eth0" }
+
+func (s *fakeSystem) Addresses(name string) ([]netip.Prefix, error) {
+	if name != "eth0" {
+		return nil, fmt.Errorf("no interface %s", name)
+	}
+	return s.uplink, nil
+}
 
 func (s *fakeSystem) state() (table string, addrs []string, sysctl map[string]string, commands int) {
 	s.mu.Lock()
