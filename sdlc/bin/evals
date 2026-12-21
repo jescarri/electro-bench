@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# sdlc/bin/evals: run every eval in sdlc/evals/<name>/ against HEAD and gate on pass rate.
+# Each eval: prompt.md (the task) + check (executable, exit 0 = pass, runs in the eval worktree).
+# Threshold: eval_threshold in sdlc/config.yml (default 0.8). Exit 1 below threshold.
+#
+# Usage: sdlc/bin/evals [name ...]
+set -uo pipefail
+
+root=$(git rev-parse --show-toplevel)
+cd "$root" || exit 2
+cfg_get() { awk -v k="$1" 'index($0, k ":") == 1 { v = substr($0, length(k) + 2); sub(/[ \t]+#.*$/, "", v); gsub(/^[ \t"]+|[ \t"]+$/, "", v); print v; exit }' sdlc/config.yml; }
+threshold=$(cfg_get eval_threshold); threshold=${threshold:-0.8}
+
+names=("$@")
+if (( ${#names[@]} == 0 )); then
+  for d in sdlc/evals/*/; do [[ -f $d/prompt.md && -x $d/check ]] && names+=("$(basename "$d")"); done
+fi
+(( ${#names[@]} )) || { echo "no evals found under sdlc/evals/"; exit 0; }
+
+pass=0 total=0
+for name in "${names[@]}"; do
+  dir="$root/sdlc/evals/$name"
+  wt=$(mktemp -d)/wt
+  git worktree add --quiet --detach "$wt" HEAD
+  total=$((total + 1))
+  if (cd "$wt" && "$root/sdlc/bin/agent" eval "$dir" >"$wt.log" 2>&1 && "$dir/check"); then
+    pass=$((pass + 1)); echo "PASS $name"
+  else
+    echo "FAIL $name  (log: $wt.log)"
+  fi
+  git worktree remove --force "$wt"
+done
+
+rate=$(awk -v p=$pass -v t=$total 'BEGIN { printf "%.2f", p / t }')
+echo "evals: $pass/$total passed (rate $rate, threshold $threshold)"
+awk -v r="$rate" -v t="$threshold" 'BEGIN { exit !(r >= t) }'

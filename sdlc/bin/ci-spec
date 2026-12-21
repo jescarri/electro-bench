@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# sdlc/bin/ci-spec BEFORE_SHA: after a push to the default branch, draft spec.md for every
+# intent.md that the push accepted, unless a spec already exists or a spec branch is open.
+set -euo pipefail
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+before=${1:?usage: sdlc/bin/ci-spec <before-sha>}
+if [[ $before =~ ^0+$ ]] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then before=HEAD~1; fi
+
+git diff --name-only --diff-filter=A "$before" HEAD -- 'sdlc/work/*/intent.md' |
+  while read -r f; do
+    id=$(basename "$(dirname "$f")")
+    if [[ -f sdlc/work/$id/spec.md ]]; then echo "skip $id: spec.md exists"; continue; fi
+    if git ls-remote --exit-code --heads origin "sdlc/$id/spec" >/dev/null 2>&1; then
+      echo "skip $id: sdlc/$id/spec already open"; continue
+    fi
+    echo "drafting spec for $id"
+    sdlc/bin/agent spec "$id"
+  done

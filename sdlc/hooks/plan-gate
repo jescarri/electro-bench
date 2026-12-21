@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# sdlc/hooks/plan-gate: "nothing is implemented without an accepted plan".
+# Harness-neutral gate: reads a tool-call JSON on stdin, exit 0 allows, exit 2 blocks
+# (Claude Code PreToolUse feeds stderr back to the agent).
+#
+# Rules, by current branch:
+#   sdlc/<id>/{intent,spec,plan,release}  only process files may change: sdlc/work/<id>/**, sdlc/adr/**,
+#                                          sdlc/evals/**, sdlc/inbox/**, sdlc/lessons.md, GLOSSARY.md, CHANGELOG.md
+#   sdlc/<id>/build-NN                     plan.md must be on the default branch;
+#                                          intent.md and spec.md are read-only
+#   any other branch                       allowed (this gate only guards sdlc branches)
+#
+# It guards file-editing tools. Writes made through a shell command are not seen here;
+# REVIEW.md and the MR gate catch those.
+set -uo pipefail
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+cd "$root" || exit 0
+branch=$(git branch --show-current 2>/dev/null)
+[[ $branch =~ ^sdlc/([0-9]{4}-[^/]+)/(intent|spec|plan|release|build-[0-9]{2})$ ]] || exit 0
+id=${BASH_REMATCH[1]}
+stage=${BASH_REMATCH[2]}
+
+input=$(cat)
+query='.tool_input.file_path // .tool_input.notebook_path // .tool_input.filePath // .tool_input.path // empty'
+if command -v jq >/dev/null 2>&1; then
+  file=$(printf '%s' "$input" | jq -r "$query" 2>/dev/null)
+elif command -v python3 >/dev/null 2>&1; then
+  file=$(printf '%s' "$input" | python3 -c '
+import json, sys
+t = json.load(sys.stdin).get("tool_input", {})
+print(next((t[k] for k in ("file_path", "notebook_path", "filePath", "path") if t.get(k)), ""))' 2>/dev/null)
+else
+  echo "plan-gate: install jq or python3 so the SDLC gate can read tool calls." >&2
+  exit 2
+fi
+[[ -z ${file:-} ]] && exit 0
+file=${file#"$root"/}
+
+block() {
+  echo "plan-gate (branch $branch): $1" >&2
+  exit 2
+}
+
+case $stage in
+  intent | spec | plan | release)
+    case $file in
+      sdlc/work/"$id"/* | sdlc/adr/* | sdlc/evals/* | sdlc/inbox/* | sdlc/lessons.md | GLOSSARY.md | CHANGELOG.md) exit 0 ;;
+      *) block "only the work item's artifacts may change on a $stage branch (tried: $file). Code changes happen in /sdlc-build $id <NN> after plan.md is merged." ;;
+    esac
+    ;;
+  build-*)
+    base=$(sdlc/bin/status --base 2>/dev/null)
+    if [[ -z $base ]] || ! git cat-file -e "$base:sdlc/work/$id/plan.md" 2>/dev/null; then
+      block "plan.md for $id is not accepted on the default branch yet. Merge the plan MR first, then build."
+    fi
+    case $file in
+      sdlc/work/"$id"/intent.md | sdlc/work/"$id"/spec.md)
+        block "intent.md and spec.md are accepted artifacts. To change them, stop and run /sdlc-spec $id on its own branch." ;;
+    esac
+    exit 0
+    ;;
+esac
+exit 0
