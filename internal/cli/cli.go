@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/spf13/pflag"
+
+	"github.com/jescarri/electro-bench/internal/bundle"
 )
 
 // Exit codes.
@@ -44,7 +47,9 @@ type command struct {
 // own lists the commands that are not operations of the jig.
 func (c *CLI) own() map[string]command {
 	return map[string]command{
-		"login":      {"jig login <url>", "Save the jig's address, and the token read from standard input.", c.login},
+		"login": {"jig login <url>", "Save the jig's address, and the token read from standard input.", c.login},
+		"bundle upload": {"jig bundle upload <project> [--env name] [--build-dir folder]",
+			"Upload the build output of a PlatformIO, ESP-IDF or Arduino project and print its bundle ID.", c.upload},
 		"run record": {"jig run record <run> [-o file]", "Download the record of an ended run as a .tar.gz.", c.record},
 		"ops":        {"jig ops", "Print every operation with its input and output schemas.", c.ops},
 	}
@@ -340,6 +345,33 @@ func (c *CLI) rememberRun(id string) error {
 		return usagef("cannot save the run ID, so set JIG_RUN=%s: %v", id, err)
 	}
 	return nil
+}
+
+func (c *CLI) upload(ctx context.Context, args []string) error {
+	fs := pflag.NewFlagSet("bundle upload", pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var pick bundle.Choice
+	fs.StringVar(&pick.Env, "env", "", "PlatformIO environment, when several are built")
+	fs.StringVar(&pick.BuildDir, "build-dir", "", "folder with the build output, when it is not in the usual place")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
+		return usagef("use: jig bundle upload <project> [--env name] [--build-dir folder]")
+	}
+	build, err := bundle.FromProject(fs.Arg(0), pick)
+	if err != nil {
+		return usagef("%v", err)
+	}
+	_, archive, err := bundle.Pack(build.Chip, build.Flash, build.Images)
+	if err != nil {
+		return usagef("the %s build output makes no bundle: %v", build.Tool, err)
+	}
+	if err := c.connect(); err != nil {
+		return err
+	}
+	resp, err := c.client.send(ctx, http.MethodPut, "/v1/bundles", bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		return err
+	}
+	return read(resp, func(line []byte) { _, _ = c.Stdout.Write(line) })
 }
 
 func (c *CLI) record(ctx context.Context, args []string) error {

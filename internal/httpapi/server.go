@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,7 @@ func New(cfg Config) http.Handler {
 	s := &server{Config: cfg, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /v1/ops", s.listOperations)
 	s.mux.HandleFunc("POST /v1/ops/{name}", s.operate)
+	s.mux.HandleFunc("PUT /v1/bundles", s.upload)
 	s.mux.HandleFunc("GET /v1/runs/{id}/record", s.runRecord)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, core.Failed(core.NotFound("unknown_path", "The jig has no such path or method. GET /v1/ops lists what it offers.")))
@@ -140,11 +142,44 @@ func (s *server) runRecord(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// upload takes a bundle. It is not an operation in the list, because its input is an archive.
+func (s *server) upload(w http.ResponseWriter, r *http.Request) {
+	limit := s.Core.UploadLimit()
+	if r.ContentLength > limit {
+		w.Header().Set("Connection", "close")
+		reply(w, core.Failed(core.TooLarge(limit)))
+		return
+	}
+	body := &patient{r: http.MaxBytesReader(w, r.Body, limit), conn: http.NewResponseController(w)}
+	res := s.Core.Upload(r.Context(), client(r), r.Header.Get(RunHeader), func() io.Reader { return body })
+	_ = body.conn.SetReadDeadline(time.Time{})
+	if !res.OK {
+		w.Header().Set("Connection", "close") // do not read the rest
+	}
+	reply(w, res)
+}
+
+const uploadStall = 30 * time.Second
+
+// patient reads a body as long as something keeps arriving.
+type patient struct {
+	r    io.Reader
+	conn *http.ResponseController
+}
+
+func (p *patient) Read(b []byte) (int, error) {
+	_ = p.conn.SetReadDeadline(time.Now().Add(uploadStall))
+	n, err := p.r.Read(b)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		err = core.Fail("upload_stalled", "The upload stopped arriving.")
+	}
+	return n, err
+}
+
 func bodyError(err error, limit int64) error {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		return &core.Error{Code: "too_large", Reason: "The request body is over the limit.", Class: core.ClassTooLarge,
-			Details: map[string]any{"limit_bytes": limit}}
+		return core.TooLarge(limit)
 	}
 	return core.BadInput("The request body could not be read: %v", err)
 }

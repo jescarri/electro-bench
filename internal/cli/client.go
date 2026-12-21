@@ -43,6 +43,8 @@ var httpClient = &http.Client{Transport: &http.Transport{
 	Proxy:               http.ProxyFromEnvironment,
 	DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
 	TLSHandshakeTimeout: 10 * time.Second,
+	// An upload waits this long for the jig to refuse it before it sends the body.
+	ExpectContinueTimeout: 2 * time.Second,
 }}
 
 func unreachable(format string, args ...any) *failure {
@@ -56,6 +58,9 @@ func (c *client) send(ctx context.Context, method, path string, body io.Reader, 
 	}
 	if length > 0 {
 		req.ContentLength = length
+	}
+	if method == http.MethodPut {
+		req.Header.Set("Expect", "100-continue")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	if c.run != "" {

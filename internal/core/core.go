@@ -50,6 +50,7 @@ type Options struct {
 	IdleTimeout time.Duration // a hold without operations expires after this; default 10 minutes
 	SafeTimeout time.Duration // for each driver to reach its safe state; default 10 seconds
 	DiskLimit   int64         // for runs and bundles together; default 5 GB
+	UploadLimit int64         // for one bundle; default 64 MB
 
 	// OpenFile replaces os.OpenFile for what the core saves.
 	OpenFile func(name string, flag int, perm fs.FileMode) (*os.File, error)
@@ -92,6 +93,9 @@ func New(opts Options, drivers ...Driver) (*Core, error) {
 	}
 	if opts.DiskLimit == 0 {
 		opts.DiskLimit = 5e9
+	}
+	if opts.UploadLimit == 0 {
+		opts.UploadLimit = 64e6
 	}
 	if opts.OpenFile == nil {
 		opts.OpenFile = os.OpenFile
@@ -223,6 +227,14 @@ func (c *Core) Do(ctx context.Context, req Request, emit func(Result) error) Res
 		c.log.Info("operation refused", "operation", op.Name, "client", req.Client, "code", "invalid_input")
 		return Failed(err)
 	}
+	return c.perform(ctx, op, req, shown, secrets, func(ctx context.Context, run string) (any, error) {
+		return c.invoke(ctx, op, req, run, emit)
+	})
+}
+
+// perform admits an operation, puts it and its result on the timeline, and runs do in between.
+func (c *Core) perform(ctx context.Context, op *Operation, req Request, shown map[string]any, secrets []string,
+	do func(ctx context.Context, run string) (any, error)) Result {
 	r, holder, err := c.enter(op, req.RunID)
 	if err != nil {
 		e := asError(err)
@@ -250,7 +262,7 @@ func (c *Core) Do(ctx context.Context, req Request, emit func(Result) error) Res
 	if holder {
 		defer context.AfterFunc(r.ctx, func() { cancel(context.Cause(r.ctx)) })()
 	}
-	observed, err := c.invoke(ctx, op, req, run, emit)
+	observed, err := do(ctx, run)
 	if err != nil {
 		var known, cause *Error
 		if !errors.As(err, &known) && errors.As(context.Cause(ctx), &cause) {
@@ -335,6 +347,7 @@ func (c *Core) operations() []Operation {
 		Op("hold.status", "Report who holds the jig and until when.", c.holdStatus),
 		Op("run.list", "List the saved runs, oldest first.", c.listRuns, Recorded),
 		Op("run.timeline", "Read events of a run's timeline.", c.readTimeline, Recorded),
+		Op("bundle.list", "List the stored bundles, oldest first. Upload one with jig bundle upload, or PUT /v1/bundles.", c.listBundles),
 		StreamOp("run.follow", "Follow a run's timeline live, until the run ends.", c.followTimeline),
 	}
 }

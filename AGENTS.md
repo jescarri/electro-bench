@@ -7,6 +7,7 @@ An ESP32 AI harness for autonomous hardware development, bridging the physical w
 - Check everything: `make check` (must pass before any MR)
 - Build the CLI for this machine and the service for the Pi: `make build` (output in `bin/`)
 - Put the service on the Pi and start it: `make deploy`
+- Build the test firmware: `cd firmware/testfw && pio run -e d1_mini_esp8266 && pio run -e d1_mini_esp8266 -t idedata`
 - Tests on the real Pi and board: `make check-pi`. They reset and flash the board, so one person or agent at a time.
 
 ## Conventions
@@ -24,6 +25,7 @@ An ESP32 AI harness for autonomous hardware development, bridging the physical w
 
 - `cmd/jigd`: the service on the Pi. `cmd/jig`: the command-line tool.
 - `internal/core`: operations, the hold, runs with their timeline, the bundle and run store. It knows no instruments; those are drivers under `internal/drivers`.
+- `internal/bundle`: the firmware format, and the converters from PlatformIO, ESP-IDF and Arduino build output.
 - `internal/httpapi` and `internal/cli`: generated from the core's operation list, so a new driver changes neither.
 
 ## Process

@@ -183,3 +183,7 @@ also needs the auto-reset circuit on the FTDI adapter.
   delivers in the first 20 ms after opening is dropped too, because it was received before the port was open.
 - `make deploy` installs a systemd unit in `/run`, not a transient one, because the hardware tests stop and restart the service.
 - `internal/jigtest/` is new: it runs the service with fake drivers for the tests of every driver package and of `test/pi`.
+- **PlatformIO reports less than planned** (ticket 04). `pio run` does not write `idedata.json`; `pio run -t idedata` does, and the CLI says so when the
+  file is missing or older than `platformio.ini`. The file has no flash mode, speed or size, so such a bundle says `keep`: use what is in the image. For
+  an ESP8266 it reports no offset at all; the CLI then uses 0, the only address that chip can start from. That is the one offset not taken from a build tool.
+- The test firmware has two environments, `d1_mini_esp8266` for the connected board and `d1_mini_esp32`. Only the first has run on hardware.

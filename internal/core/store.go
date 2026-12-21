@@ -46,7 +46,10 @@ const timelineFile = "timeline.jsonl"
 var runID = regexp.MustCompile(`^\d{8}T\d{6}-[0-9a-f]{8}$`)
 
 func (s *store) init() error {
-	for _, d := range []string{"runs", "bundles", "jobs"} {
+	if err := os.RemoveAll(filepath.Join(s.dir, "tmp")); err != nil { // uploads that a crash cut off
+		return err
+	}
+	for _, d := range []string{"runs", "bundles", "jobs", "tmp"} {
 		if err := os.MkdirAll(filepath.Join(s.dir, d), 0o700); err != nil {
 			return err
 		}
