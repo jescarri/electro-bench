@@ -66,6 +66,7 @@ func (d *Driver) Start(ctx context.Context, c *core.Core) error {
 	d.conn = &connection{boards: d.opts.Boards, ports: d.opts.Ports, open: d.opts.Open, every: d.opts.Every, log: d.log, resetUSB: d.opts.ResetUSB,
 		event: func(typ string, data map[string]any) { c.Event("board", typ, data) }, kick: make(chan struct{}, 1)}
 	d.conn.look()
+	c.Offer(core.ConnectedBoard(d))
 	ctx, d.stop = context.WithCancel(context.WithoutCancel(ctx)) // the log goes on until Stop
 	d.done = make(chan struct{})
 	go func() {
@@ -73,6 +74,17 @@ func (d *Driver) Start(ctx context.Context, c *core.Core) error {
 		d.conn.run(ctx)
 	}()
 	return nil
+}
+
+// ConnectedBoard implements core.ConnectedBoard.
+func (d *Driver) ConnectedBoard() (id, chip string, err error) {
+	d.conn.mu.Lock()
+	defer d.conn.mu.Unlock()
+	b, why := d.conn.checked("")
+	if why != nil {
+		return "", "", why
+	}
+	return b.ID, b.Chip, nil
 }
 
 // Stop closes the port. That does not reset the board.

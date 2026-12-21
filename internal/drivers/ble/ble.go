@@ -1,0 +1,419 @@
+// Package ble is the driver for Bluetooth LE. The jig is a device that the board connects to, or a client that
+// connects to the board, or both. It talks to BlueZ over D-Bus and serves the GATT calls itself, so that every
+// read, write and subscription of the board is on the timeline.
+package ble
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/jescarri/electro-bench/internal/benchconfig"
+	"github.com/jescarri/electro-bench/internal/core"
+)
+
+const (
+	bluez     = "org.bluez"
+	iAdapter  = "org.bluez.Adapter1"
+	iDevice   = "org.bluez.Device1"
+	iService  = "org.bluez.GattService1"
+	iChar     = "org.bluez.GattCharacteristic1"
+	iAdvert   = "org.bluez.LEAdvertisement1"
+	iProps    = "org.freedesktop.DBus.Properties"
+	iObjects  = "org.freedesktop.DBus.ObjectManager"
+	callLimit = 10 * time.Second
+)
+
+// Options configure the driver.
+type Options struct {
+	Bus     string // D-Bus address; default the system bus
+	Adapter string // default hci0
+	Log     *slog.Logger
+}
+
+// Driver implements core.Driver.
+type Driver struct {
+	opts Options
+	core *core.Core
+	ctx  context.Context
+
+	change sync.Mutex // held while a role starts or stops; taken before mu
+
+	mu        sync.Mutex
+	conn      *dbus.Conn
+	device    *device
+	client    *client
+	connected map[dbus.ObjectPath]bool // devices BlueZ reports connected
+}
+
+// New returns the driver.
+func New(opts Options) *Driver {
+	if opts.Adapter == "" {
+		opts.Adapter = "hci0"
+	}
+	if opts.Log == nil {
+		opts.Log = slog.Default()
+	}
+	return &Driver{opts: opts, connected: map[dbus.ObjectPath]bool{}}
+}
+
+// Name implements core.Driver.
+func (*Driver) Name() string { return "ble" }
+
+// Start implements core.Starter.
+func (d *Driver) Start(ctx context.Context, c *core.Core) error {
+	d.core = c
+	d.ctx = context.WithoutCancel(ctx)
+	return nil
+}
+
+// Stop implements core.Stopper.
+func (d *Driver) Stop() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.conn != nil {
+		return d.conn.Close()
+	}
+	return nil
+}
+
+func (d *Driver) event(typ string, data map[string]any) { d.core.Event("ble", typ, data) }
+
+func (d *Driver) adapterPath() dbus.ObjectPath {
+	return dbus.ObjectPath("/org/bluez/" + d.opts.Adapter)
+}
+
+// bus returns the connection to D-Bus, and makes one when there is none.
+func (d *Driver) bus() (*dbus.Conn, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.conn != nil && d.conn.Connected() {
+		return d.conn, nil
+	}
+	var conn *dbus.Conn
+	var err error
+	if d.opts.Bus == "" {
+		conn, err = dbus.ConnectSystemBus()
+	} else {
+		conn, err = dbus.Connect(d.opts.Bus)
+	}
+	if err != nil {
+		return nil, core.Broken("ble_no_dbus", "The jig cannot reach D-Bus, through which it talks to BlueZ: %v", err)
+	}
+	for _, m := range [][]dbus.MatchOption{
+		{dbus.WithMatchSender(bluez), dbus.WithMatchInterface(iProps), dbus.WithMatchMember("PropertiesChanged")},
+		{dbus.WithMatchSender(bluez), dbus.WithMatchInterface(iObjects)},
+		{dbus.WithMatchInterface("org.freedesktop.DBus"), dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, bluez)},
+	} {
+		if err := conn.AddMatchSignal(m...); err != nil {
+			_ = conn.Close()
+			return nil, core.Broken("ble_no_dbus", "The jig cannot follow BlueZ on D-Bus: %v", err)
+		}
+	}
+	ch := make(chan *dbus.Signal, 1000)
+	conn.Signal(ch)
+	go d.signals(conn, ch)
+	d.conn = conn
+	return conn, nil
+}
+
+func callCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), callLimit)
+}
+
+// call calls a BlueZ method. It never starts bluetoothd through D-Bus activation: a stopped BlueZ is reported as such.
+func call(conn *dbus.Conn, path dbus.ObjectPath, method string, args ...any) *dbus.Call {
+	ctx, cancel := callCtx()
+	defer cancel()
+	return conn.Object(bluez, path).CallWithContext(ctx, method, dbus.FlagNoAutoStart, args...)
+}
+
+type managed = map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+
+// objects returns what BlueZ has: adapters, devices and their GATT objects.
+func objects(conn *dbus.Conn) (managed, error) {
+	var objs managed
+	if err := call(conn, "/", iObjects+".GetManagedObjects").Store(&objs); err != nil {
+		return nil, bluezError(err)
+	}
+	return objs, nil
+}
+
+// bluezError turns a failed call to BlueZ into a jig error. BlueZ not running is its own error.
+func bluezError(err error) *core.Error {
+	var e dbus.Error
+	if errors.As(err, &e) {
+		switch e.Name {
+		case "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner":
+			return core.Fail("ble_bluez_stopped", "BlueZ (bluetoothd) does not run on the Pi. Start it with systemctl start bluetooth.")
+		case "org.freedesktop.DBus.Error.NoReply":
+			return core.Fail("ble_failed", "BlueZ did not answer within %s.", callLimit)
+		}
+		if blocked(e) {
+			return blockedError()
+		}
+		return core.Fail("ble_failed", "BlueZ: %s", dbusText(e))
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return core.Fail("ble_failed", "BlueZ did not answer within %s.", callLimit)
+	}
+	return core.Fail("ble_failed", "BlueZ: %v", err)
+}
+
+// jigError returns the jig error in err, which the driver's own helpers always return.
+func jigError(err error) *core.Error {
+	var e *core.Error
+	if errors.As(err, &e) {
+		return e
+	}
+	return core.Fail("ble_failed", "%v", err)
+}
+
+func dbusText(e dbus.Error) string {
+	short := strings.TrimPrefix(strings.TrimPrefix(e.Name, "org.bluez.Error."), "org.freedesktop.DBus.Error.")
+	if len(e.Body) > 0 {
+		if s, ok := e.Body[0].(string); ok && s != "" {
+			return short + ": " + s
+		}
+	}
+	return short
+}
+
+func blocked(e dbus.Error) bool {
+	return strings.HasSuffix(e.Name, ".Blocked") || strings.Contains(strings.ToLower(dbusText(e)), "rfkill")
+}
+
+func blockedError() *core.Error {
+	return core.Fail("ble_radio_blocked", "The Pi's Bluetooth radio is blocked (rfkill). Unblock it on the Pi with rfkill unblock bluetooth, or run the install again.")
+}
+
+// ready checks that BlueZ runs and has the adapter, and powers the adapter on with pairing off. It returns the
+// connection to use.
+func (d *Driver) ready() (*dbus.Conn, error) {
+	conn, err := d.bus()
+	if err != nil {
+		return nil, err
+	}
+	objs, err := objects(conn)
+	if err != nil {
+		return nil, err
+	}
+	a, ok := objs[d.adapterPath()][iAdapter]
+	if !ok {
+		return nil, core.Broken("ble_no_adapter", "BlueZ has no Bluetooth adapter %s on the Pi.", d.opts.Adapter)
+	}
+	if state, _ := a["PowerState"].Value().(string); state == "off-blocked" {
+		return nil, blockedError()
+	}
+	if on, _ := a["Powered"].Value().(bool); !on {
+		if err := call(conn, d.adapterPath(), iProps+".Set", iAdapter, "Powered", dbus.MakeVariant(true)).Err; err != nil {
+			return nil, bluezError(err)
+		}
+	}
+	// No pairing is asked for or accepted: the board talks to the jig without bonding.
+	if p, _ := a["Pairable"].Value().(bool); p {
+		if err := call(conn, d.adapterPath(), iProps+".Set", iAdapter, "Pairable", dbus.MakeVariant(false)).Err; err != nil {
+			return nil, bluezError(err)
+		}
+	}
+	return conn, nil
+}
+
+// onChip refuses when the connected board's chip has no Bluetooth, as the bench config says. With no board known,
+// the jig's radio works all the same.
+func (d *Driver) onChip() error {
+	b, ok := core.Capability[core.ConnectedBoard](d.core)
+	if !ok {
+		return nil
+	}
+	id, chip, err := b.ConnectedBoard()
+	if err != nil || benchconfig.Bluetooth(chip) {
+		return nil
+	}
+	return core.Refuse("ble_not_on_chip", false, "Board %s is an %s, which has no Bluetooth (from the bench config).", id, chip).
+		With("board", id).With("chip", chip)
+}
+
+// Health implements core.Driver.
+func (d *Driver) Health(context.Context) core.Health {
+	d.mu.Lock()
+	detail := map[string]any{"device": d.device != nil, "client": d.client != nil}
+	d.mu.Unlock()
+	conn, err := d.bus()
+	if err != nil {
+		return core.Health{Reason: jigError(err).Reason, Detail: detail}
+	}
+	objs, err := objects(conn)
+	if err != nil {
+		return core.Health{Reason: jigError(err).Reason, Detail: detail}
+	}
+	a, ok := objs[d.adapterPath()][iAdapter]
+	if !ok {
+		return core.Health{Reason: fmt.Sprintf("BlueZ has no Bluetooth adapter %s on the Pi.", d.opts.Adapter), Detail: detail}
+	}
+	detail["address"], _ = a["Address"].Value().(string)
+	detail["power"], _ = a["PowerState"].Value().(string)
+	if detail["power"] == "off-blocked" {
+		return core.Health{Reason: blockedError().Reason, Detail: detail}
+	}
+	return core.Health{Usable: true, Detail: detail}
+}
+
+// Safe implements core.Driver: no advertising, no scan, no connection, no services.
+func (d *Driver) Safe(context.Context) error {
+	d.change.Lock()
+	defer d.change.Unlock()
+	d.stopDevice("safe_state")
+	d.stopClient("safe_state")
+	d.mu.Lock()
+	conn := d.conn
+	d.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	objs, err := objects(conn)
+	if err != nil {
+		if jigError(err).Code == "ble_bluez_stopped" {
+			return nil // nothing is advertised or connected without BlueZ
+		}
+		return err
+	}
+	var errs []error
+	if on, _ := objs[d.adapterPath()][iAdapter]["Discovering"].Value().(bool); on {
+		if err := call(conn, d.adapterPath(), iAdapter+".StopDiscovery").Err; err != nil {
+			errs = append(errs, fmt.Errorf("stop the scan: %w", bluezError(err)))
+		}
+	}
+	for path, ifaces := range objs {
+		if on, _ := ifaces[iDevice]["Connected"].Value().(bool); on && d.ours(path) {
+			if err := call(conn, path, iDevice+".Disconnect").Err; err != nil {
+				errs = append(errs, fmt.Errorf("disconnect %s: %w", address(path), bluezError(err)))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// ours says whether a BlueZ object belongs to the jig's adapter.
+func (d *Driver) ours(path dbus.ObjectPath) bool {
+	return strings.HasPrefix(string(path), string(d.adapterPath())+"/dev_")
+}
+
+// address turns a device path, such as /org/bluez/hci0/dev_24_0A_C4_00_00_01, into its address.
+func address(path dbus.ObjectPath) string {
+	s := string(path)
+	i := strings.LastIndex(s, "/dev_")
+	if i < 0 {
+		return s
+	}
+	s = s[i+5:]
+	if j := strings.IndexByte(s, '/'); j >= 0 {
+		s = s[:j]
+	}
+	return strings.ReplaceAll(s, "_", ":")
+}
+
+// signals puts what BlueZ reports on the timeline: connections, disconnections, notifications, and BlueZ stopping.
+func (d *Driver) signals(conn *dbus.Conn, ch chan *dbus.Signal) {
+	for s := range ch {
+		switch s.Name {
+		case "org.freedesktop.DBus.NameOwnerChanged":
+			if len(s.Body) == 3 && s.Body[0] == bluez && s.Body[2] == "" {
+				d.bluezGone()
+			}
+		case iObjects + ".InterfacesAdded":
+			if len(s.Body) == 2 {
+				path, _ := s.Body[0].(dbus.ObjectPath)
+				ifaces, _ := s.Body[1].(map[string]map[string]dbus.Variant)
+				if on, _ := ifaces[iDevice]["Connected"].Value().(bool); on && d.ours(path) {
+					d.connection(path, true)
+				}
+			}
+		case iObjects + ".InterfacesRemoved":
+			if len(s.Body) == 2 {
+				path, _ := s.Body[0].(dbus.ObjectPath)
+				ifaces, _ := s.Body[1].([]string)
+				for _, i := range ifaces {
+					if i == iDevice {
+						d.connection(path, false)
+					}
+				}
+			}
+		case iProps + ".PropertiesChanged":
+			if len(s.Body) < 2 || !d.ours(s.Path) {
+				continue
+			}
+			iface, _ := s.Body[0].(string)
+			changed, _ := s.Body[1].(map[string]dbus.Variant)
+			switch iface {
+			case iDevice:
+				if v, ok := changed["Connected"]; ok {
+					on, _ := v.Value().(bool)
+					d.connection(s.Path, on)
+				}
+			case iChar:
+				if v, ok := changed["Value"]; ok {
+					value, _ := v.Value().([]byte)
+					d.notified(s.Path, value)
+				}
+			}
+		}
+	}
+	_ = conn
+}
+
+// connection notes a device connecting or disconnecting, once for each change.
+func (d *Driver) connection(path dbus.ObjectPath, on bool) {
+	d.mu.Lock()
+	was := d.connected[path]
+	if on {
+		d.connected[path] = true
+	} else {
+		delete(d.connected, path)
+	}
+	dev, cl := d.device, d.client
+	d.mu.Unlock()
+	if was == on {
+		return
+	}
+	data := map[string]any{"device": address(path)}
+	if cl != nil && cl.has(path) {
+		data["role"] = "client"
+	} else if dev != nil {
+		data["role"] = "device"
+	}
+	if on {
+		d.event("connected", data)
+	} else {
+		d.event("disconnected", data)
+		if cl != nil {
+			cl.lost(path)
+		}
+	}
+}
+
+// bluezGone notes BlueZ stopping: the roles end, because BlueZ forgot them.
+func (d *Driver) bluezGone() {
+	d.change.Lock()
+	defer d.change.Unlock()
+	d.mu.Lock()
+	active := d.device != nil || d.client != nil
+	d.connected = map[dbus.ObjectPath]bool{}
+	d.mu.Unlock()
+	if active {
+		d.event("failed", map[string]any{"reason": "BlueZ (bluetoothd) stopped."})
+	}
+	d.stopDevice("bluez_stopped")
+	d.stopClient("bluez_stopped")
+}
+
+// Operations implements core.Driver.
+func (d *Driver) Operations() []core.Operation {
+	return append(d.deviceOps(), d.clientOps()...)
+}

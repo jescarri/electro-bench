@@ -250,3 +250,14 @@ also needs the auto-reset circuit on the FTDI adapter.
 - Review (security): in client mode the board's DHCP answer sets the network that the jig routes to the WiFi. A hostile board handing
   out `0.0.0.0/1` would have taken the Pi's own traffic to half the internet. The jig now takes a board network only inside the private
   ranges of RFC 1918 and no wider than a /16 (`wifi_network_refused`).
+- Tickets 11 to 14 are built on one branch and merged by one MR, at Jesus's request.
+- **Bluetooth LE as a device** (ticket 11). The board driver offers `core.ConnectedBoard`, from which the BLE driver learns the connected chip;
+  which chips have Bluetooth is `benchconfig.Bluetooth`. A profile names the services to advertise in `advertise`, none by default: the
+  advertisement holds 31 bytes, and the jig refuses a profile whose name and UUIDs do not fit rather than letting BlueZ shorten the name.
+  Every UUID in a profile is unique, so that operations name a characteristic by its UUID alone. A characteristic's writes become its value.
+  The jig turns the adapter's `Pairable` off and offers no flag that needs pairing. Calls to BlueZ never start it through D-Bus activation,
+  so a stopped BlueZ is reported as stopped. The operations are `ble.device-start`, `-stop`, `-status`, `-set`, `-notify` and `-script`.
+- The CLI reads any JSON flag from a file with `@path`, such as `jig ble device-start --profile @hr.json`.
+- The ESP32 test firmware uses the `huge_app.csv` partition table (3 MB app, no OTA): WiFi and Bluetooth LE together are 1.76 MB.
+- The fake BlueZ is `internal/drivers/ble/fakebluez`, on a private `dbus-daemon` that each test starts; it needs `dbus-daemon` on the machine.
+  The Pi has no `rfkill` program, so the Pi test blocks the radio through `/sys/class/rfkill`.

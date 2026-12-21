@@ -211,10 +211,17 @@ func flagsFor(op *operation, stdin io.Reader) (*pflag.FlagSet, func() (map[strin
 			v := fs.String(flag, "", text)
 			values[name] = func() (any, error) { return *v, nil }
 		default:
-			v := fs.String(flag, "", text+" (JSON)")
+			v := fs.String(flag, "", text+" (JSON, or @file to read it from a file)")
 			values[name] = func() (any, error) {
+				b := []byte(*v)
+				if path, ok := strings.CutPrefix(*v, "@"); ok {
+					var err error
+					if b, err = os.ReadFile(path); err != nil {
+						return nil, usagef("--%s: %v", flag, err)
+					}
+				}
 				var j any
-				if err := json.Unmarshal([]byte(*v), &j); err != nil {
+				if err := json.Unmarshal(b, &j); err != nil {
 					return nil, usagef("--%s is not JSON: %v", flag, err)
 				}
 				return j, nil
