@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jescarri/electro-bench/internal/drivers/board"
+	"github.com/jescarri/electro-bench/internal/jigtest"
 )
 
 // firstLine is what the boot ROM of every ESP chip prints first.
@@ -60,7 +61,7 @@ func TestOpeningThePortDoesNotResetTheBoard(t *testing.T) {
 	}
 	j.Observe("health", "", &health)
 	dev := health.Parts[1].Detail.Port
-	quietBoard(t, j.Take().Run)
+	quietBoard(t, j.Take())
 
 	command(t, "systemctl", "stop", "jigd")
 	defer func() { restart(t, j) }()
@@ -89,10 +90,8 @@ func TestOpeningThePortDoesNotResetTheBoard(t *testing.T) {
 
 // quietBoard resets the board and waits until it has nothing more to say, so that any later output means a
 // reset. It releases the jig.
-func quietBoard(t *testing.T, run string) {
+func quietBoard(t *testing.T, j *jigtest.Jig) {
 	t.Helper()
-	j := connect(t)
-	j.Run = run
 	j.Observe("board.reset", "", nil)
 	var before, after status
 	for {
@@ -108,7 +107,7 @@ func quietBoard(t *testing.T, run string) {
 
 func TestRestartingTheServiceDoesNotResetTheBoard(t *testing.T) {
 	j := connect(t)
-	quietBoard(t, j.Take().Run)
+	quietBoard(t, j.Take())
 	for i := range 10 {
 		restart(t, j)
 		time.Sleep(500 * time.Millisecond)
