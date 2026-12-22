@@ -99,7 +99,7 @@ says what it did and what it observed, or why it could not act. The agent judges
 - R22: As a client: the jig scans, connects, lists services, reads, writes and subscribes to notifications. (7)
 - R35: WiFi and Bluetooth LE are never in use at the same time, because the Pi 4's WiFi and Bluetooth share one radio. While WiFi is
   in access point or client mode, or scanning, a Bluetooth LE scan, connection or device role is refused, and the refusal names the
-  WiFi mode and how to turn it off. While a Bluetooth LE role is active or a scan runs, starting either WiFi mode or a WiFi scan is
+  WiFi mode and how to turn it off, or for a scan that it ends by itself. While a Bluetooth LE role is active or a scan runs, starting either WiFi mode or a WiFi scan is
   refused the same way. The jig never switches one off to start the other. The broker needs the access point (R16), so it excludes
   Bluetooth LE too. With a Bluetooth adapter that has its own radio, set on the Pi, the rule no longer applies. (3, 4, 5, 7, 8)
 
