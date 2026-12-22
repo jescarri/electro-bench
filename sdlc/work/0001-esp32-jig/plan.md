@@ -375,4 +375,7 @@ also needs the auto-reset circuit on the FTDI adapter.
   was 330 Ω to 1 kΩ; at 2 kΩ the low level is still about 0.15 V against the ESP32's own pull-up. It
   has the USB identity of the ESP8266, whose entry is commented out in the Pi's bench config. Before a 1 µF capacitor was added between its EN and GND,
   it reset or hung when its port opened, with the test firmware of `main` too, and three serial tests failed; with it they pass.
+- Evidence for ticket 15 (2026-12-22), on the jig at `4063c74` with `d1-mini-esp32-2`: `make check-pi` passes, 24 tests. 100 presses of 20 to
+  100 ms were at most 1.07 ms off by both clocks, and 40 steps of a sequence at most 0.63 ms (N2). The service killed during a press comes back
+  with idle lines. Full run `20261222T232012-39145399` passed every step, GPIO included.
 - The full run skips GPIO, with a line in its summary, when the bench config has no `button`, `sensor` and `status` for the board.
