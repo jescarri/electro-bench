@@ -371,10 +371,11 @@ func (d *Driver) deviceStart(_ context.Context, _ *core.Call, in deviceStartIn) 
 	if _, err := d.runningDevice(); err == nil {
 		return deviceStartOut{}, core.Refuse("ble_device_running", false, "The jig is a Bluetooth LE device already; stop it first with ble.device-stop.")
 	}
-	if err := d.useRadio("device"); err != nil {
+	done, err := d.useRadio("device")
+	if err != nil {
 		return deviceStartOut{}, err
 	}
-	defer d.settleRadio()
+	defer done()
 	conn, err := d.ready()
 	if err != nil {
 		return deviceStartOut{}, err

@@ -2,7 +2,9 @@ package ble_test
 
 import (
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jescarri/electro-bench/internal/drivers/ble"
 	"github.com/jescarri/electro-bench/internal/drivers/ble/fakebluez"
@@ -73,4 +75,22 @@ func TestAnAdapterWithItsOwnRadioIgnoresTheWiFi(t *testing.T) {
 	j.Observe("radiouser.on", "", nil)
 	j.Observe("ble.device-start", heartRate, nil)
 	j.Observe("ble.scan", `{"timeout_ms":200}`, nil)
+}
+
+// A scan that ends while a connection is still being made does not free the radio (found by the verifier).
+func TestAScanEndingDuringAConnectionKeepsTheRadio(t *testing.T) {
+	b := start(t, fakebluez.Options{}, &jigtest.RadioUser{})
+	j := b.Take()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); j.Op("ble.scan", `{"timeout_ms":500}`) }()
+	time.Sleep(100 * time.Millisecond)
+	go func() { defer wg.Done(); j.Op("ble.connect", `{"address":"24:0A:C4:00:00:09","timeout_ms":3000}`) }()
+	time.Sleep(1200 * time.Millisecond) // the scan has ended, the connection still looks for the board
+	r := j.Op("radiouser.on", "")
+	if r.OK || r.Error.Details["holder"] != "ble" || r.Error.Details["use"] != "client" || r.Error.Details["free"] != "ble.disconnect" {
+		t.Errorf("radiouser.on while ble.connect runs: %s", r.Body)
+	}
+	wg.Wait()
+	j.Observe("radiouser.on", "", nil)
 }
