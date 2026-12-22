@@ -9,6 +9,7 @@ import (
 	"github.com/jescarri/electro-bench/internal/core"
 	"github.com/jescarri/electro-bench/internal/drivers/ble"
 	"github.com/jescarri/electro-bench/internal/drivers/board"
+	"github.com/jescarri/electro-bench/internal/drivers/gpio"
 	"github.com/jescarri/electro-bench/internal/drivers/mqtt"
 	"github.com/jescarri/electro-bench/internal/drivers/wifi"
 )
@@ -36,5 +37,6 @@ func All(cfg Config) []core.Driver {
 			Tokens: cfg.Tokens, Log: cfg.Log}),
 		mqtt.New(mqtt.Options{AgentListen: cfg.MQTTListen, Log: cfg.Log}),
 		ble.New(ble.Options{Adapter: cfg.BLEAdapter, OwnRadio: cfg.BLEOwnRadio, Log: cfg.Log}),
+		gpio.New(gpio.Options{Boards: cfg.Bench.Boards}),
 	}
 }

@@ -13,7 +13,7 @@ The same step installs, updates and repairs; it is safe to repeat. It prints one
 token when the Pi has none. Details, the SSH safety net and how to undo each part: [pi-install.md](pi-install.md) and
 [installed-software.md](installed-software.md).
 
-Check from your machine: `jig health` lists each part (storage, board, wifi, mqtt, ble) and why one is not usable.
+Check from your machine: `jig health` lists each part (storage, board, wifi, mqtt, ble, gpio) and why one is not usable.
 
 ## Tokens
 
@@ -40,10 +40,32 @@ direction can damage a board. After a change:
 - `usb`: vendor, product and serial number as `lsusb -v` shows them. Many CP2102 adapters share the serial number `0001`: then add
   `path`, the USB port, as `jig health` shows it.
 - `baud`: speed of the serial log after a reset (an ESP8266's boot ROM: 74880). `flash_baud`: default 460800.
-- `gpio`: named lines wired to the board; none are used before ticket 15.
+- `gpio`: named lines wired to the board, see below.
 
 Swapping one known board for another needs no edit: the jig finds whichever is plugged in. Two known boards plugged in at once is a jig
 error that names both.
+
+## Wire the GPIO lines
+
+The jig presses the board's button, simulates a sensor and reads an output through three wires and a ground. With the Pi and the board
+off:
+
+| Name | Pi header pin | ESP32 pin | Setup |
+| --- | --- | --- | --- |
+| ground | 9 | GND | |
+| `button` | 11 (GPIO17) | IO25 | open-drain, active low, idle released |
+| `sensor` | 13 (GPIO27) | IO26 | push-pull, idle low |
+| `status` | 15 (GPIO22) | IO27 | input, driven by the board |
+
+Put a resistor of 330 Ω to 1 kΩ in series with each of the three signals. Connect no 3.3 V or 5 V pin. Then check the wires before
+the jig drives one. This test uses only weak pull resistors, and names what it finds:
+
+    make deploy && deploy/check-pi.sh <user@pi> -test.run TestTheWiring
+
+When it passes, add the `gpio` lines to `/etc/jig/bench.yaml` (they are in the example), restart `jigd`, and look at `jig gpio status`.
+A pin used twice or an unknown setting keeps `jigd` from starting: `journalctl -u jigd` has the reason.
+
+The lines belong to the board they are listed under. While no known board is connected, the jig releases every pin.
 
 ## Free the jig
 
@@ -52,7 +74,7 @@ with another token. To free it now:
 
     sudo systemctl restart jigd
 
-The run ends as `service_stopped`, the jig goes to its safe state (WiFi, broker and Bluetooth off), and the board is **not** reset: it
+The run ends as `service_stopped`, the jig goes to its safe state (WiFi, broker and Bluetooth off, GPIO lines idle), and the board is **not** reset: it
 keeps running. The run's record is kept: `jig run list`, then `jig run record <run>`.
 
 ## What an agent did
@@ -66,8 +88,8 @@ Old runs and bundles are deleted, oldest first, above 5 GB. Passwords and tokens
 `make check-pi` runs the tests on the real Pi and board; `make check-browser` drives the board's pages with headless Chromium through
 the web proxy. They reset and flash the board: one person or agent at a time.
 
-`make fullrun` (`BOARD=<id>`, default `d1-mini-esp32`) runs every action except GPIO through the CLI alone: upload, flash, reset and boot
-log, the access point with and without internet, MQTT with a broker restart, the jig on the board's WiFi with HTTP and the web proxy,
+`make fullrun` (`BOARD=<id>`, default `d1-mini-esp32`) runs every action through the CLI alone: upload, flash, reset and boot
+log, the GPIO lines when the bench config has them, the access point with and without internet, MQTT with a broker restart, the jig on the board's WiFi with HTTP and the web proxy,
 Bluetooth LE in both roles, and an ESP-IDF and an Arduino sample. It stops at the first failure and says whether the jig or the board
 failed (exit 2 or 3; any other code means the script or this machine failed). `make soak` streams numbered lines at 921,600 baud, at a quarter of what the line
 carries, for 10 minutes with WiFi and MQTT active and then 10 minutes with Bluetooth LE active (the two cannot run at once, R35), and

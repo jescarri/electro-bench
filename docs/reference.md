@@ -33,6 +33,7 @@ downloads a run's record (`jig run record`).
 - **ble**: [ble.client-status](#bleclient-status), [ble.connect](#bleconnect), [ble.device-notify](#bledevice-notify), [ble.device-script](#bledevice-script), [ble.device-set](#bledevice-set), [ble.device-start](#bledevice-start), [ble.device-status](#bledevice-status), [ble.device-stop](#bledevice-stop), [ble.disconnect](#bledisconnect), [ble.read](#bleread), [ble.scan](#blescan), [ble.services](#bleservices), [ble.subscribe](#blesubscribe), [ble.unsubscribe](#bleunsubscribe), [ble.wait](#blewait), [ble.write](#blewrite)
 - **board**: [board.flash](#boardflash), [board.reset](#boardreset), [board.status](#boardstatus)
 - **bundle**: [bundle.list](#bundlelist)
+- **gpio**: [gpio.press](#gpiopress), [gpio.read](#gpioread), [gpio.sequence](#gpiosequence), [gpio.set](#gpioset), [gpio.status](#gpiostatus), [gpio.wait](#gpiowait)
 - **health**: [health](#health)
 - **hold**: [hold.release](#holdrelease), [hold.status](#holdstatus), [hold.take](#holdtake)
 - **job**: [job.list](#joblist), [job.status](#jobstatus), [job.wait](#jobwait)
@@ -497,6 +498,161 @@ Observed:
 | `bundles[].images[].offset` | integer |  |  |
 | `bundles[].images[].sha256` | string |  |  |
 | `bundles[].last_used` | time |  |  |
+
+## gpio
+
+### gpio.press
+
+Make an output line active for a time, then inactive, like a finger on a button.
+
+`jig gpio press` · `POST /v1/ops/gpio.press` · Needs the hold.
+
+Input:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `line` | string | required | name of the line in the bench config; gpio.status lists them |
+| `ms` | integer | required | how long the line is active, 1 to 600000; from 20 on the actual time is within 10 ms |
+
+Observed:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `actual_ms` | number |  | measured by the jig |
+| `line` | string |  |  |
+| `next` | integer |  | seq of the next edge just before the press: gpio.wait from here for the board's answer |
+| `requested_ms` | integer |  |  |
+| `set_at` | time |  | when the line became active |
+
+### gpio.read
+
+Read a line.
+
+`jig gpio read` · `POST /v1/ops/gpio.read`
+
+Input:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `line` | string | required | name of the line in the bench config; gpio.status lists them |
+
+Observed:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `active` | string |  | the level that counts as active. One of high, low |
+| `direction` | string |  | as the jig sees it: the board drives an input. One of input, output |
+| `drive` | string |  | open-drain or push-pull; an open-drain line is pulled low or released, never driven high |
+| `idle` | string |  | the state of an output in the jig's safe state |
+| `level` | string |  | the level on the wire now. One of high, low |
+| `line` | string |  |  |
+| `next` | integer |  | seq of the next edge: gpio.wait from here sees only what happens after this read |
+| `pin` | integer |  | the Pi's BCM pin number |
+| `pull` | string |  |  |
+| `set` | string |  | what the jig last set an output to |
+| `state` | string |  | what is on the wire now. One of active, inactive |
+
+### gpio.sequence
+
+Play timed steps on one or more output lines, to simulate a sensor or a pattern of presses.
+
+`jig gpio sequence` · `POST /v1/ops/gpio.sequence` · Needs the hold.
+
+Input:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `steps` | list | required | up to 1000 steps, 600000 ms together. Lines keep their last state at the end |
+| `steps[].line` | string | required |  |
+| `steps[].ms` | integer | required | time until the next step, or the end; 0 for a step together with the next one |
+| `steps[].state` | string | required | One of active, inactive |
+
+Observed:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `next` | integer |  | seq of the next edge just before the sequence: gpio.wait from here for the board's answer |
+| `steps` | list |  |  |
+| `steps[].actual_ms` | number |  |  |
+| `steps[].line` | string |  |  |
+| `steps[].requested_ms` | integer |  |  |
+| `steps[].set_at` | time |  |  |
+| `steps[].state` | string |  |  |
+
+### gpio.set
+
+Set an output line active or inactive, until it is changed or the run ends.
+
+`jig gpio set` · `POST /v1/ops/gpio.set` · Needs the hold.
+
+Input:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `line` | string | required | name of the line in the bench config; gpio.status lists them |
+| `state` | string | required | One of active, inactive |
+
+Observed:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `line` | string |  |  |
+| `next` | integer |  | seq of the next edge just before the line was set: gpio.wait from here for the board's answer |
+| `set_at` | time |  |  |
+| `state` | string |  |  |
+
+### gpio.status
+
+List the lines wired to the connected board, with their setup and current level.
+
+`jig gpio status` · `POST /v1/ops/gpio.status`
+
+No input.
+
+Observed:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `board` | string |  |  |
+| `lines` | list |  |  |
+| `lines[].active` | string |  | the level that counts as active. One of high, low |
+| `lines[].direction` | string |  | as the jig sees it: the board drives an input. One of input, output |
+| `lines[].drive` | string |  | open-drain or push-pull; an open-drain line is pulled low or released, never driven high |
+| `lines[].idle` | string |  | the state of an output in the jig's safe state |
+| `lines[].level` | string |  | the level on the wire now. One of high, low |
+| `lines[].line` | string |  |  |
+| `lines[].pin` | integer |  | the Pi's BCM pin number |
+| `lines[].pull` | string |  |  |
+| `lines[].set` | string |  | what the jig last set an output to |
+| `lines[].state` | string |  | what is on the wire now. One of active, inactive |
+
+### gpio.wait
+
+Wait until an input line changes, or a time limit passes.
+
+`jig gpio wait` · `POST /v1/ops/gpio.wait`
+
+Input:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `edge` | string |  | what the line must change to; default any. One of active, inactive, any |
+| `from` | integer |  | seq to start at, such as next from another gpio operation; default where the last wait on this line left off, or else the start of the run |
+| `line` | string | required | name of an input line in the bench config |
+| `timeout_ms` | integer |  | give up after this time, up to 600000; default 10000 |
+
+Observed:
+
+| Field | Type | | Description |
+| --- | --- | --- | --- |
+| `edge` | object |  |  |
+| `edge.at` | time |  | when the pin changed |
+| `edge.line` | string |  |  |
+| `edge.seq` | integer |  |  |
+| `edge.state` | string |  | what the line changed to. One of active, inactive |
+| `next` | integer |  | seq to wait from for the one after |
+| `seen` | boolean |  | false when the time limit passed first |
+| `state` | string |  | what is on the line now, which may be after later edges. One of active, inactive |
 
 ## health
 

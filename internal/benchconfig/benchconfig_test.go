@@ -30,6 +30,8 @@ func TestMistakesInTheConfigAreNamed(t *testing.T) {
 		{"boards:\n" + strings.Replace(board, "}}", "}, gpio: {x: {pin: 40, direction: input, active: low}}}", 1), "pin 40"},
 		{"boards:\n" + strings.Replace(board, "}}", "}, gpio: {x: {direction: input, active: low}}}", 1), "pin is missing"},
 		{"boards:\n" + strings.Replace(board, "}}", "}, gpio: {x: {pin: 4, direction: output, active: low}}}", 1), "drive"},
+		{"boards:\n" + strings.Replace(board, "}}", "}, gpio: {x: {pin: 4, direction: input, active: low, pull: sideways}}}", 1), `pull "sideways"`},
+		{"boards:\n" + strings.Replace(board, "}}", "}, gpio: {x: {pin: 4, direction: input, active: low, debounce: 5}}}", 1), "debounce"},
 		{"boards:\n" + strings.Replace(board, "}}", "}, gpio: {x: {pin: 4, direction: input, active: low}, y: {pin: 4, direction: input, active: low}}}", 1), "same pin 4"},
 	} {
 		if _, err := benchconfig.Parse([]byte(c.yaml)); err == nil || !strings.Contains(err.Error(), c.want) {

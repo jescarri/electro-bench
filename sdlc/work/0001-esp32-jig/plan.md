@@ -361,3 +361,9 @@ also needs the auto-reset circuit on the FTDI adapter.
 - **N3 is measured at a quarter of the line** (spec N3 as revised), in two runs, one with WiFi and MQTT and one with Bluetooth LE: `make soak`
   runs both with a rest of 60 s between them. The full run and the soak pause 3 s between steps (`PAUSE`), at Jesus's request: the Pi and the
   board are low-power devices.
+- **GPIO** (ticket 15). The lines are those of the connected board, learned through `core.ConnectedBoard`. While no known board is connected, the
+  safe state releases every pin instead of setting it idle: the jig cannot tell which wiring is right, and a driven pin would feed current into
+  a board without power. The kernel's edges are kept with a `seq`, as `ble.wait` does, so that an edge between a cause and `gpio.wait` is not
+  missed; the timeline takes at most 100 edges a second and says how many it left out. A press also stops, and its line goes idle, when its client
+  disconnects. The wiring is checked by `TestTheWiring` in `test/pi`, with pull resistors only, before `gpio` lines go into the Pi's bench config.
+- The full run skips GPIO, with a line in its summary, when the bench config has no `button`, `sensor` and `status` for the board.

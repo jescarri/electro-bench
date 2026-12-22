@@ -14,7 +14,11 @@ boards:
   - id: d1-mini-esp32
     chip: esp32
     usb: {vendor: "10c4", product: "ea60", serial: "02688343"}
-    # The wiring of ticket 15, not connected yet:
+    # Lines between the Pi's header and the board; agents use them by name. The wiring is in docs/bench-guide.md. Remove
+    # the # only when the wires are there and make check-pi's TestTheWiring passed: the jig drives outputs from its start.
+    # pin: BCM number, not the header's. drive: open-drain (pulled low or released, for a button) or push-pull.
+    # pull: none (default), up or down. active: the level that counts as active. idle: active or inactive, an output's
+    # state while nobody uses it.
     # gpio:
     #   button: {pin: 17, direction: output, drive: open-drain, active: low, idle: inactive}
     #   sensor: {pin: 27, direction: output, drive: push-pull, active: high, idle: inactive}
