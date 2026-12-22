@@ -1,0 +1,4 @@
+idf_sample/build/
+idf_sample/sdkconfig
+idf_sample/sdkconfig.old
+arduino_sample/build/

@@ -78,3 +78,8 @@ static Loop keep([] {
     Serial.printf("mqtt connect failed state %d\n", mqtt.state());
   }
 });
+
+// While a stream runs, publish its progress once a second, without printing.
+void mqttStreamTick(uint32_t tick) {
+  if (tick % 5 == 0 && mqtt.connected()) mqtt.publish("testfw/stream", String(tick).c_str());
+}

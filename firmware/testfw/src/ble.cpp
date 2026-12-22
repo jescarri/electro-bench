@@ -233,6 +233,14 @@ static Command bleDrop("ble-drop", ": disconnect every client of the server", []
   Serial.println("ble dropped");
 });
 
+// While a stream runs, notify the subscribed client, without printing.
+void bleStreamTick(uint32_t tick) {
+  if (notifier && notifier.getSubscribedCount() > 0) {
+    notifier.setValue(tick);
+    notifier.notify();
+  }
+}
+
 static Command bleDisconnect("ble-disconnect", ": disconnect from the device", [](const String &) {
   if (client && client.isConnected()) client.disconnect();
   Serial.println("ble disconnected");

@@ -1,6 +1,6 @@
 # 11: Bluetooth LE as a device
 
-Status: todo
+Status: done
 Blocked by: 05, 06
 Type: feature
 
@@ -15,15 +15,15 @@ test firmware gains BLE client commands.
 
 ## Acceptance criteria
 
-- [ ] The jig advertises the profile's name, services and characteristics (R21).
-- [ ] The board's connection, disconnection, reads, writes and subscriptions are each on the timeline (R21, R25).
-- [ ] Reads return the profile's value, which the agent can change (R21).
-- [ ] Notifications are sent on request and on a timed script. Sending with no subscriber is reported as such (R21).
-- [ ] An invalid profile is refused with the field that is wrong, before advertising starts (R26).
-- [ ] No pairing is asked for or accepted.
-- [ ] A blocked radio, a stopped BlueZ and a missing adapter are different jig errors (R26, R27).
-- [ ] Asking a board whose chip has no Bluetooth is reported from the bench config (N9).
-- [ ] The safe state stops advertising, disconnects and removes the services (R24).
+- [x] The jig advertises the profile's name, services and characteristics (R21).
+- [x] The board's connection, disconnection, reads, writes and subscriptions are each on the timeline (R21, R25).
+- [x] Reads return the profile's value, which the agent can change (R21).
+- [x] Notifications are sent on request and on a timed script. Sending with no subscriber is reported as such (R21).
+- [x] An invalid profile is refused with the field that is wrong, before advertising starts (R26).
+- [x] No pairing is asked for or accepted.
+- [x] A blocked radio, a stopped BlueZ and a missing adapter are different jig errors (R26, R27).
+- [x] Asking a board whose chip has no Bluetooth is reported from the bench config (N9).
+- [x] The safe state stops advertising, disconnects and removes the services (R24).
 
 ## Proof
 

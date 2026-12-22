@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Check the serial log of a soak run (N3) in a run's record: every numbered line of the test firmware's stream must be there,
+in order, whole, with a matching CRC-32. Also counts what WiFi, MQTT and Bluetooth did meanwhile, from the timeline.
+
+    n3check.py <record.tar.gz>
+
+Prints one JSON object; exit code 0 when no line is missing or damaged, 1 otherwise.
+"""
+import json
+import re
+import sys
+import tarfile
+import zlib
+
+LINE = re.compile(rb"^N3 (\d{8}) ([0-9A-Za-z]{48}) ([0-9a-f]{8})$")
+DONE = re.compile(rb"^stream done (\d+)$")
+ALPHABET = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+
+def payload(n):
+    return bytes(ALPHABET[(n + i * 7) % len(ALPHABET)] for i in range(48))
+
+
+def main(path):
+    serial, timeline = b"", []
+    with tarfile.open(path, "r:gz") as tar:
+        for m in tar:
+            name = m.name.rsplit("/", 1)[-1]
+            if name.startswith("serial-") and name.endswith(".log"):
+                serial = tar.extractfile(m).read()
+            elif name == "timeline.jsonl":
+                timeline = tar.extractfile(m).read().splitlines()
+
+    lines = [l.rstrip(b"\r") for l in serial.split(b"\n")]
+    first = next((i for i, l in enumerate(lines) if l.startswith(b"N3 ")), None)
+    done = None if first is None else next((i for i in range(first, len(lines)) if DONE.match(lines[i])), None)
+    report = {"stream_found": first is not None and done is not None}
+    if not report["stream_found"]:
+        print(json.dumps(report))
+        return 1
+    sent = int(DONE.match(lines[done]).group(1))
+    # Lost bytes always break at least one numbered line, so every loss shows as a missing number. A numbered line that does not
+    # check out is damaged. Other lines, such as a log line of the firmware, are listed but are no loss by themselves.
+    seen, damaged, other, out_of_order, last = set(), [], [], 0, -1
+    for l in lines[first:done]:
+        m = LINE.match(l)
+        if not m:
+            (damaged if l.startswith(b"N3 ") else other).append(l[:100].decode("latin-1"))
+            continue
+        n = int(m.group(1))
+        if m.group(2) != payload(n) or int(m.group(3), 16) != zlib.crc32(m.group(1) + b" " + m.group(2)):
+            damaged.append(l[:100].decode("latin-1"))
+            continue
+        if n <= last:
+            out_of_order += 1
+        last = n
+        seen.add(n)
+    good = len(seen & set(range(sent)))
+    stream_bytes = sum(len(l) + 1 for l in lines[first:done])
+
+    # What the other features did while the stream ran, between its first line and its end.
+    begin_at = end_at = None
+    mqtt = ble = 0
+    for raw in timeline:
+        e = json.loads(raw)
+        d = e.get("data") or {}
+        if e["type"] == "line" and e["source"] == "serial":
+            text = d.get("text", "")
+            if begin_at is None and text.startswith("N3 00000000 "):
+                begin_at = e["at"]
+            elif text.startswith("stream done"):
+                end_at = e["at"]
+        elif begin_at and not end_at:
+            if e["source"] == "mqtt" and e["type"] == "message" and d.get("topic") == "testfw/stream":
+                mqtt += 1
+            elif e["source"] == "ble" and e["type"] == "notification":
+                ble += 1
+
+    report.update(
+        lines_sent=sent,
+        lines_good=good,
+        lines_missing=sent - good,
+        lines_damaged=len(damaged),
+        out_of_order=out_of_order,
+        first_damaged=damaged[:5],
+        other_lines=len(other),
+        first_other=other[:5],
+        stream_bytes=stream_bytes,
+        stream_started=begin_at,
+        stream_ended=end_at,
+        mqtt_messages_meanwhile=mqtt,
+        ble_notifications_meanwhile=ble,
+    )
+    print(json.dumps(report, indent=1))
+    return 0 if good == sent and not damaged and out_of_order == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))
