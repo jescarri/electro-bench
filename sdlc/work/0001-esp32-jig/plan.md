@@ -336,7 +336,9 @@ also needs the auto-reset circuit on the FTDI adapter.
   while it scans; the Bluetooth LE driver claims it for a scan, a connection and the device role, and frees it when none is left. Each frees it
   in its safe state. `jigd --ble-own-radio` (with `--ble-adapter`) is for an adapter with its own radio, which never claims it: the dongle in
   `sdlc/inbox/bluetooth-dongle.md`. The tests use a fake driver that claims the radio (`jigtest.RadioUser`). The full run checks on the bench
-  that `ble scan` is refused while the access point runs.
+  that `ble scan` is refused while the access point runs, and `wifi scan` while the jig is a Bluetooth LE device. A scan holds the radio only
+  while it runs and has no operation that stops it, so a refusal because of a scan names the scan and says it ends by itself (retryable),
+  instead of naming an operation.
 - **N3 is measured at a quarter of the line** (spec N3 as revised), in two runs, one with WiFi and MQTT and one with Bluetooth LE: `make soak`
   runs both with a rest of 60 s between them. The full run and the soak pause 3 s between steps (`PAUSE`), at Jesus's request: the Pi and the
   board are low-power devices.

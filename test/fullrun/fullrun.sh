@@ -8,8 +8,7 @@
 # PlatformIO (the test firmware), ESP-IDF in $IDF_PATH or ~/esp/esp-idf and arduino-cli (the two samples, on an ESP32).
 # The web proxy is used with curl, as a browser would.
 #
-# It pauses PAUSE seconds (default 3) between steps, and lets the board settle after the WiFi goes off: the Pi and the board are
-# low-power devices. WiFi and Bluetooth LE run one after the other, never at once (R35).
+# It pauses PAUSE seconds (default 3) between steps: the Pi and the board are low-power devices. WiFi and Bluetooth LE run one after the other, never at once (R35).
 #
 # Exit codes: 0 every step passed; 2 the jig failed or refused (a jig error, never the board's fault); 3 the board did not do what
 # the step expects; 64 wrong use; any other, such as 1, this script or this machine failed. The record and summary.txt are in test/fullrun/out/<run>/.
@@ -198,6 +197,8 @@ if $bluetooth; then
 	op ble device-start --profile '{"name":"jig-fullrun","services":[{"uuid":"180d","characteristics":[
 		{"uuid":"2a37","flags":["read","notify"],"value_hex":"0048"},
 		{"uuid":"2a39","flags":["read","write","write-without-response"]}]}]}' >/dev/null
+	# And the other way round: no WiFi while the jig is a Bluetooth LE device (R35).
+	refused radio_in_use wifi scan
 	ask 'ble-connect jig-fullrun 15000' 'ble connected' 20000 >/dev/null
 	ask 'ble-read 180d 2a37' 'ble read 2a37 hex 0048' >/dev/null
 	ask 'ble-write 180d 2a39 0102' 'ble wrote 2a39' >/dev/null

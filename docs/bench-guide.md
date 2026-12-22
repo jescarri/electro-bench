@@ -72,8 +72,8 @@ Bluetooth LE in both roles, and an ESP-IDF and an Arduino sample. It stops at th
 failed (exit 2 or 3; any other code means the script or this machine failed). `make soak` streams numbered lines at 921,600 baud, at a quarter of what the line
 carries, for 10 minutes with WiFi and MQTT active and then 10 minutes with Bluetooth LE active (the two cannot run at once, R35), and
 counts every lost or damaged line. Both scripts pause between steps and between phases, so that the Pi and the board are not driven
-flat out: `PAUSE=<seconds>` changes that.
+flat out: `PAUSE=<seconds>` changes that. Both keep the run's record and a `summary.txt` in `test/fullrun/out/<run>/`.
 
 The jig's Bluetooth adapter shares the Pi 4's radio with the WiFi, so the jig refuses Bluetooth LE while WiFi is on and the other way
 round. With a USB Bluetooth adapter that has its own radio, start `jigd` with `--ble-adapter hci1 --ble-own-radio` and both may run at
-once. Both keep the run's record and a `summary.txt` in `test/fullrun/out/<run>/`.
+once.
