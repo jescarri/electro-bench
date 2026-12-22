@@ -5,10 +5,12 @@
 #   run.sh                       the circuit as designed
 #   run.sh --without diode|cap   leaves out the 1N4148 (a wire instead) or the 100 nF: this has to fail. Repeat it for both
 #   run.sh --set rdis=100k       tries another part value: rdis, cdel, rchg
+#   run.sh --circuit             prints the circuit with its part values and simulates nothing: ../check.sh compares the schematic with it
 set -euo pipefail
 cd "$(dirname "$0")"
 
-rdis=150k cdel=100n rchg=1k without=
+rdis=150k cdel=100n rchg=1k without="" circuit=""
+rser=1k # in series with TXD, and with RXD
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--without) case "${2:-}" in diode | cap) without="$without $2" ;; *) echo "--without diode or cap" >&2; exit 2 ;; esac ;;
@@ -20,12 +22,11 @@ while [ $# -gt 0 ]; do
 		*) echo "--set rdis=, cdel= or rchg=" >&2; exit 2 ;;
 		esac
 		;;
+	--circuit) circuit=1; shift; continue ;;
 	*) echo "unknown option $1" >&2; exit 2 ;;
 	esac
 	shift 2
 done
-command -v ngspice >/dev/null || { echo "ngspice is not installed: apt install ngspice" >&2; exit 2; }
-
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -51,6 +52,14 @@ deck() {
 			{ sub(/BSS138$/, n); print }' circuit.cir
 	} >"$1"
 }
+
+if [ -n "$circuit" ]; then
+	deck "$work/circuit" hi 1 1 100 after:3.5 1
+	echo ".param rser=$rser" >>"$work/circuit"
+	cat "$work/circuit"
+	exit
+fi
+command -v ngspice >/dev/null || { echo "ngspice is not installed: apt install ngspice" >&2; exit 2; }
 
 # lines <sequence>: "<ms> <DTR> <RTS>" at each change, 1 = asserted. The release of RTS that starts the chip comes with "go".
 # The jig: internal/drivers/board/board.go, resetTo. esptool: reset.py, ClassicReset and UnixTightReset.
@@ -118,7 +127,7 @@ for radp in 0 100; do
 		.include "$PWD/models.lib"
 		Vtx tx 0 3.3
 		Rout tx a {$radp + 1m}
-		Rser a b 1k
+		Rser a b $rser
 		Desd b off desd
 		Voff off 0 0
 		.control

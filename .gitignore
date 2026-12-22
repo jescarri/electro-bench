@@ -4,3 +4,8 @@
 # Saved build output that the tests need, whatever a global gitignore says.
 !/internal/bundle/testdata/**/build/
 test/browser/node_modules/
+# KiCad's local files.
+*.kicad_prl
+*-backups/
+fp-info-cache
+*.lck
