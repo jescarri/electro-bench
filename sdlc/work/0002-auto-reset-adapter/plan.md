@@ -136,3 +136,11 @@ Flash first. The port-opening test waits until the board stops printing, and nev
 ## Deviations
 
 <!-- Filled during build: when implementation departs from this plan, record it here in the same commit. -->
+
+- Ticket 01: no diode test on the A1SHB. Jesus identified the part, and Vishay's Si2301DS datasheet confirms the type and pinout. A wrong or
+  mislabelled part would show in ticket 04, before the compute board is connected. No effect on the circuit. The breakout boards'
+  labels were not read either: the schematic names the transistor pins G, S and D.
+- Ticket 05: the compute board's bench config entry has the adapter's vendor and product, but no serial number, unlike the spec's Design section.
+  Jesus has two FT232R adapters and wants either to work. With one plugged in, the jig takes it. With both, it answers `several_boards`, names them,
+  and asks to unplug one. To fix the choice to one adapter, add `serial`. The cost: the jig takes any FT232R (`0403:6001`) for the compute board.
+  No Go code changes (N6).

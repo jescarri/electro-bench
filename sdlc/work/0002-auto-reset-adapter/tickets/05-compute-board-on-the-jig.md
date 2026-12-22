@@ -15,8 +15,8 @@ how to change the bench config are in `plan.md` under "Facts for the implementer
 
 - [ ] The checks from the build notes are repeated with the adapter and add-on together, before the compute board is connected (R9).
 - [ ] The compute board runs from a bench supply at 3.5 V through its V_BAT connector, and V_BAT is not connected to the add-on (R7). The D1 Mini is unplugged.
-- [ ] `deploy/bench.example.yaml` and the Pi's `/etc/jig/bench.yaml` have an entry `compute-board` with chip `esp32` and the adapter's vendor, product
-      and serial number. A copy of the Pi's old file is kept, and `jig board status` shows the board (R11).
+- [ ] `deploy/bench.example.yaml` and the Pi's `/etc/jig/bench.yaml` have an entry `compute-board` with chip `esp32` and the adapter's vendor and
+      product. It has no serial number, so either of Jesus's two adapters works; a comment shows how to add one. A copy of the Pi's old file is kept, and `jig board status` shows the board (R11).
 - [ ] Before the first flash, the board's whole flash is read and verified, and kept on the Pi readable only by its owner.
       `docs/installed-software.md` says where it is and how to restore it.
 - [ ] `TestFlashAnd1MBWithin60Seconds` passes 10 times in a row (R5, N5).
