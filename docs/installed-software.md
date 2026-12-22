@@ -55,4 +55,7 @@ uses no more; reading above 4 MB fails). It may contain WiFi credentials, so onl
 `/home/jescarri/esp32-flash-backup/94b97efa5aa8-4MB.bin` is the same for the ESP32: its whole flash, read and verified before this project wrote to it.
 The same warning about credentials applies. To restore it: `esptool --port /dev/ttyUSB0 write-flash 0 94b97efa5aa8-4MB.bin`.
 
+`/home/jescarri/esp32-flash-backup/246f287a159c-4MB.bin` is the same for the second ESP32 (`d1-mini-esp32-2`), with the same warning.
+
 `/etc/jig/bench.yaml.before-esp32` on the Pi is the bench config from before the ESP32 was added. It can be deleted.
+`/etc/jig/bench.yaml.before-gpio` is the one from before the second ESP32 and the GPIO lines. It can be deleted too.

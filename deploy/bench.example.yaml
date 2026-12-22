@@ -17,9 +17,10 @@ boards:
     # Lines between the Pi's header and the board; agents use them by name. The wiring is in docs/bench-guide.md. Remove
     # the # only when the wires are there and make check-pi's TestTheWiring passed: the jig drives outputs from its start.
     # pin: BCM number, not the header's. drive: open-drain (pulled low or released, for a button) or push-pull.
-    # pull: none (default), up or down. active: the level that counts as active. idle: active or inactive, an output's
+    # pull: none (default), up or down. Give an input the pull to its inactive level: while the board does not drive it, it
+    # picks up noise, which fills the timeline with edges. active: the level that counts as active. idle: active or inactive, an output's
     # state while nobody uses it.
     # gpio:
     #   button: {pin: 17, direction: output, drive: open-drain, active: low, idle: inactive}
     #   sensor: {pin: 27, direction: output, drive: push-pull, active: high, idle: inactive}
-    #   status: {pin: 22, direction: input, active: high}
+    #   status: {pin: 22, direction: input, pull: down, active: high}

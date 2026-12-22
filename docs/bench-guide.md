@@ -43,7 +43,17 @@ direction can damage a board. After a change:
 - `gpio`: named lines wired to the board, see below.
 
 Swapping one known board for another needs no edit: the jig finds whichever is plugged in. Two known boards plugged in at once is a jig
-error that names both.
+error that names both. Two boards with the same USB identity cannot both be in the file, because the jig could not tell which is
+plugged in: comment one out.
+
+## A board that resets when the port opens
+
+Linux raises DTR and RTS for about 1 ms each time a serial port opens, and the jig releases both at once. Some ESP32 boards reset or
+hang on that, so that every restart of `jigd` disturbs them. Check a new board, with the test firmware on it:
+
+    deploy/check-pi.sh <user@pi> -test.run "'TestOpeningThePort|TestRestartingTheService|TestOutputWhile'"
+
+If one fails, solder a capacitor between EN and GND: Espressif recommends 1 to 10 µF, and 1 µF cured the second D1 Mini ESP32.
 
 ## Wire the GPIO lines
 
@@ -55,9 +65,9 @@ off:
 | ground | 9 | GND | |
 | `button` | 11 (GPIO17) | IO25 | open-drain, active low, idle released |
 | `sensor` | 13 (GPIO27) | IO26 | push-pull, idle low |
-| `status` | 15 (GPIO22) | IO27 | input, driven by the board |
+| `status` | 15 (GPIO22) | IO27 | input with pull-down, driven by the board |
 
-Put a resistor of 330 Ω to 1 kΩ in series with each of the three signals. Connect no 3.3 V or 5 V pin. Then check the wires before
+Put a resistor of 330 Ω to 2 kΩ in series with each of the three signals. Connect no 3.3 V or 5 V pin. Then check the wires before
 the jig drives one. This test uses only weak pull resistors, and names what it finds:
 
     make deploy && deploy/check-pi.sh <user@pi> -test.run TestTheWiring
