@@ -3,7 +3,7 @@
 # sdlc/work/0002-auto-reset-adapter/spec.md. Prints one line per check with its worst value; exits 1 if any fails.
 #
 #   run.sh                       the circuit as designed
-#   run.sh --without diode|cap   leaves out the 1N4148 (a wire instead) or the 100 nF: this has to fail
+#   run.sh --without diode|cap   leaves out the 1N4148 (a wire instead) or the 100 nF: this has to fail. Repeat it for both
 #   run.sh --set rdis=100k       tries another part value: rdis, cdel, rchg
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 rdis=150k cdel=100n rchg=1k without=
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--without) case "${2:-}" in diode | cap) without=$2 ;; *) echo "--without diode or cap" >&2; exit 2 ;; esac ;;
+	--without) case "${2:-}" in diode | cap) without="$without $2" ;; *) echo "--without diode or cap" >&2; exit 2 ;; esac ;;
 	--set)
 		case "${2:-}" in
 		rdis=?*) rdis=${2#*=} ;;
@@ -35,8 +35,8 @@ deck() {
 	local when vbat iu3 diode cap u3
 	IFS=: read -r when vbat iu3 <<<"$6"
 	diode="D1 a gen d1n4148" cap="Cdel gen 0 {cdel*ctol}"
-	[ "$without" != diode ] || diode="Rwire a gen 1m"
-	[ "$without" != cap ] || cap="* no capacitor"
+	[[ $without != *diode* ]] || diode="Rwire a gen 1m"
+	[[ $without != *cap* ]] || cap="* no capacitor"
 	if [ "$when" = before ]; then
 		u3="Bu3 vbat en I = iu3*tanh((V(vbat)-V(en))/0.5)"
 	else
@@ -44,7 +44,7 @@ deck() {
 	fi
 	{
 		echo "auto-reset add-on"
-		echo ".include $PWD/models.lib"
+		echo ".include \"$PWD/models.lib\""
 		echo ".param rdis=$rdis cdel=$cdel rchg=$rchg ctol=$3 rtol=$4 radp=$5 vbat=$vbat iu3=${iu3:-0} c5tol=$7"
 		awk -v d="$diode" -v c="$cap" -v u="$u3" -v n="bss138_$2" '
 			/DELAY_DIODE/ { print d; next } /DELAY_CAP/ { print c; next } /BOARD_U3/ { print u; next }
@@ -115,7 +115,7 @@ for radp in 0 100; do
 	f=$work/l$radp
 	cat >"$f.cir" <<-DECK
 		serial line, one side off
-		.include $PWD/models.lib
+		.include "$PWD/models.lib"
 		Vtx tx 0 3.3
 		Rout tx a {$radp + 1m}
 		Rser a b 1k
@@ -132,7 +132,7 @@ done
 
 # shellcheck disable=SC2016
 find "$work" -name '*.cir' -print0 | xargs -0 -P "$(nproc)" -I{} sh -c '
-	ngspice -b "$1" >"$1.log" 2>&1 && [ -s "${1%.cir}.dat" ] || { echo "ngspice failed:" >&2; tail -5 "$1.log" >&2; exit 255; }' _ {}
+	ngspice -b "$1" >"$1.log" 2>&1 && [ -s "${1%.cir}.dat" ] || { echo "ngspice failed:" >&2; head -40 "$1.log" >&2; exit 255; }' _ {}
 
 for f in "$work"/*.name; do
 	awk -v kind="$(basename "$f" | cut -c1)" -f measure.awk "$f" "${f%.name}.dat"

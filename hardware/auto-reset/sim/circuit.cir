@@ -1,5 +1,6 @@
 * Auto-reset add-on between the adapter and the compute board, from sdlc/work/0002-auto-reset-adapter/spec.md.
 * run.sh puts the corner's .param lines, the part choice and the analysis around this file.
+* The 1 kOhm in series with TXD and with RXD is not here: run.sh simulates a serial line on its own, for N4.
 
 * The adapter: 3.3 V lines behind an output resistance. vdtr and vrts are the pin levels (low = asserted).
 Rdtr vdtr dtr {radp}

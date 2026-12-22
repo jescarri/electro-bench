@@ -10,14 +10,14 @@ M1 d g s s mlo L=1u W=1u
 Cgs g s 21p
 Cgd g d 6p
 Cds d s 7p
-.model mlo NMOS(LEVEL=1 VTO=0.739 KP=0.539 RD=0.2 IS=1e-14)
+.model mlo NMOS(LEVEL=1 VTO=0.7384 KP=0.5262 RD=0.4948 IS=1e-14)
 .ends
 .subckt bss138_hi d g s
 M1 d g s s mhi L=1u W=1u
 Cgs g s 21p
 Cgd g d 6p
 Cds d s 7p
-.model mhi NMOS(LEVEL=1 VTO=1.348 KP=0.0863 RD=2.1 IS=1e-14)
+.model mhi NMOS(LEVEL=1 VTO=1.342 KP=0.08047 RD=2.065 IS=1e-14)
 .ends
 
 * SI2301 (A1SHB), Vishay Si2301DS datasheet S-58543 rev. D, https://docs.rs-online.com/c46d/0900766b8001d684.pdf
