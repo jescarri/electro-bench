@@ -2,6 +2,7 @@
 // of the board. Only IO27 is ever driven here, so a wrong wire cannot make two outputs fight on the other two.
 #include "command.h"
 #if defined(ESP32)
+#include <driver/gpio.h>
 
 static const uint8_t button = 25, sensor = 26, status = 27;
 
@@ -22,7 +23,10 @@ static void IRAM_ATTR onEdge(void *arg) {
   if (woken) portYIELD_FROM_ISR();
 }
 
+// After a reset the inputs of IO25 and IO26 are off, and a pin whose input is off reads low whatever is on the wire. This
+// turns them on and leaves the pulls and an output as they are.
 static Command read_("gpio-read", ": print the level of IO25, IO26 and IO27", [](const String &) {
+  for (uint8_t pin : {button, sensor, status}) gpio_input_enable(static_cast<gpio_num_t>(pin));
   Serial.printf("gpio 25=%d 26=%d 27=%d\n", digitalRead(button), digitalRead(sensor), digitalRead(status));
 });
 
