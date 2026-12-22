@@ -80,11 +80,14 @@ func (d *Driver) Start(ctx context.Context, c *core.Core) error {
 func (d *Driver) ConnectedBoard() (id, chip string, err error) {
 	d.conn.mu.Lock()
 	defer d.conn.mu.Unlock()
-	b, why := d.conn.checked("")
-	if why != nil {
-		return "", "", why
+	_, why := d.conn.checked("")
+	if b := d.conn.board; b != nil {
+		id, chip = b.ID, b.Chip
 	}
-	return b.ID, b.Chip, nil
+	if why != nil {
+		return id, chip, why
+	}
+	return id, chip, nil
 }
 
 // Stop closes the port. That does not reset the board.

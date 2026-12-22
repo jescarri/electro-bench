@@ -208,6 +208,48 @@ func TestHundredPressesAreOnTime(t *testing.T) {
 	tell(t, j, "gpio-watch off", "gpio watch off")
 }
 
+// N2 for the steps of a sequence. The board measures how long each level lasted.
+func TestTheStepsOfASequenceAreOnTime(t *testing.T) {
+	j := wired(t)
+	tell(t, j, "gpio-watch on", "gpio watch on")
+	want := []int{20, 35, 50, 20, 100, 20, 75, 20}
+	var steps []string
+	for i, ms := range want {
+		steps = append(steps, fmt.Sprintf(`{"line":"sensor","state":%q,"ms":%d}`, []string{"active", "inactive"}[i%2], ms))
+	}
+	var worstJig, worstBoard float64
+	for range 5 {
+		var at status
+		j.Observe("board.status", "", &at)
+		var out struct {
+			Steps []struct {
+				ActualMS float64 `json:"actual_ms"`
+			}
+		}
+		j.Observe("gpio.sequence", `{"steps":[`+strings.Join(steps, ",")+`,{"line":"sensor","state":"active","ms":0},{"line":"sensor","state":"inactive","ms":0}]}`, &out)
+		pattern := "26 to 1 after \\\\d+ us" + strings.Repeat("\\\\s+gpio edge 26 to \\\\d after (\\\\d+) us", len(want))
+		var w struct {
+			Matched bool
+			Groups  []string
+		}
+		j.Observe("serial.wait", fmt.Sprintf(`{"pattern":"%s","from":%d,"timeout_ms":3000}`, pattern, at.Position), &w)
+		if !w.Matched {
+			t.Fatal("the board did not see the whole sequence")
+		}
+		for i, ms := range want {
+			var us float64
+			_, _ = fmt.Sscanf(w.Groups[i], "%f", &us)
+			jig, seen := math.Abs(out.Steps[i].ActualMS-float64(ms)), math.Abs(us/1000-float64(ms))
+			worstJig, worstBoard = math.Max(worstJig, jig), math.Max(worstBoard, seen)
+			if jig > 10 || seen > 10 {
+				t.Errorf("step %d of %d ms: %.2f ms by the jig, %.2f ms by the board", i+1, ms, out.Steps[i].ActualMS, us/1000)
+			}
+		}
+	}
+	t.Logf("40 steps: at most %.2f ms off by the jig's clock, %.2f ms by the board's", worstJig, worstBoard)
+	tell(t, j, "gpio-watch off", "gpio watch off")
+}
+
 func TestAKilledServiceComesBackWithIdleLines(t *testing.T) {
 	j := wired(t)
 	j.Observe("gpio.set", `{"line":"sensor","state":"active"}`, nil)

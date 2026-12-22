@@ -396,7 +396,7 @@ func (c *connection) lend(id, to string) (board *benchconfig.Board, dev string, 
 // have been plugged in again.
 func (c *connection) takeBack() error {
 	c.mu.Lock()
-	c.lent, c.why = "", nil
+	c.lent = "" // c.why stays board_busy until look has the port again
 	c.mu.Unlock()
 	for try := 0; ; try++ {
 		c.look()

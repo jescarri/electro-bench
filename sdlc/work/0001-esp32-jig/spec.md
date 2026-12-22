@@ -22,7 +22,8 @@ says what it did and what it observed, or why it could not act. The agent judges
 - **Driver**: code that provides operations for one kind of instrument.
 - **Bench config**: the file on the Pi that describes the board and its wiring.
 - **Run**: a period in which one client holds the jig. **Timeline**: the ordered events of a run.
-- **Safe state**: WiFi, broker and BLE off, and every GPIO line at its configured idle state.
+- **Safe state**: WiFi, broker and BLE off, and every GPIO line of the connected board at its configured idle state. Without a known board, the
+  pins are released.
 
 ## User stories
 
@@ -109,7 +110,8 @@ says what it did and what it observed, or why it could not act. The agent judges
   operation by the holder renews the hold, including one still running. It expires after a configured idle time (default 10
   minutes) and nobody can take it over sooner. (8, 10)
 - R24: The jig goes to the safe state when a run starts, ends or expires, and when the service starts or stops. (6, 8)
-- R25: Every operation and observation goes on one timeline with one clock. The run's record (timeline, serial log and bundle IDs)
+- R25: Every operation and observation goes on one timeline with one clock, except that at most 100 GPIO edges a second do;
+  the timeline says how many it left out. The run's record (timeline, serial log and bundle IDs)
   is saved and can be downloaded after the run ends. (10)
 - R26: Every response is either an observation or a jig error with a stable code and a reason. "Nothing found" is reported only when
   the search ran. (8)

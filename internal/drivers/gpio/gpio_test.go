@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jescarri/electro-bench/internal/core"
+	"github.com/jescarri/electro-bench/internal/drivers/gpio"
 	"github.com/jescarri/electro-bench/internal/jigtest"
 )
 
@@ -292,6 +293,9 @@ func TestAPressStopsWhenItsClientGoesAway(t *testing.T) {
 	jigtest.Eventually(t, "the button is pressed", func() bool { return p.at(button) == "low" })
 	leave()
 	jigtest.Eventually(t, "the button is released", func() bool { return p.at(button) == "released" })
+	jigtest.Eventually(t, "the release is on the timeline", func() bool {
+		return strings.Contains(j.Op("run.timeline", `{"limit":1000}`).Body, `"state":"inactive"`)
+	})
 	j.Observe("gpio.set", `{"line":"sensor","state":"active"}`, nil) // the run goes on
 }
 
@@ -368,6 +372,145 @@ func TestAPressOnABoardThatGoesSaysSo(t *testing.T) {
 	refused(t, j.Op("gpio.press", `{"line":"button","ms":1500}`), 503, "board_not_connected")
 	if p.at(button) != "released" {
 		t.Errorf("the button is %s", p.at(button))
+	}
+}
+
+// The board is still there, so its lines go idle and are not left floating.
+func TestTheSafeStateIsIdleWhenThePortFails(t *testing.T) {
+	p := newPins()
+	s := start(t, p, core.Options{})
+	j := s.Take()
+	j.Observe("gpio.set", `{"line":"sensor","state":"active"}`, nil)
+	s.board.portFails("mini")
+	j.Observe("hold.release", "", nil)
+	if p.at(sensor) != "low" {
+		t.Errorf("the sensor is %s", p.at(sensor))
+	}
+}
+
+func TestPinsAreReleasedForAnotherBoardWhosePortFails(t *testing.T) {
+	p := newPins()
+	s := start(t, p, core.Options{})
+	s.Take().Observe("gpio.set", `{"line":"sensor","state":"active"}`, nil)
+	s.board.portFails("unwired")
+	jigtest.Eventually(t, "the sensor is released", func() bool { return p.at(sensor) == "released" })
+}
+
+func TestAnotherBoardsPinDoesNotStopThisBoardsLines(t *testing.T) {
+	p := newPins()
+	p.taken = 5
+	p.state = map[int]string{sensor: "high"} // killed while it was active
+	j := start(t, p, core.Options{}).Take()
+	if p.at(sensor) != "low" {
+		t.Errorf("the sensor is %s", p.at(sensor))
+	}
+	j.Observe("gpio.set", `{"line":"sensor","state":"active"}`, nil)
+	if r := j.Op("health", ""); !strings.Contains(r.Body, "line fan of board taken") {
+		t.Errorf("health does not name the pin: %s", r.Body)
+	}
+}
+
+func TestAWaitThatMissedEdgesSaysSo(t *testing.T) {
+	p := newPins()
+	j := start(t, p, core.Options{}).Take()
+	wait := func(from int) jigtest.Reply {
+		return j.Op("gpio.wait", fmt.Sprintf(`{"line":"status","edge":"active","timeout_ms":20,"from":%d}`, from))
+	}
+	p.raw(status, gpio.Edge{Active: false, Lost: 3}) // seq 0, after edges that the kernel dropped
+	refused(t, wait(0), 503, "edges_lost")
+	if r := wait(1); !r.OK {
+		t.Errorf("nothing was lost after seq 0: %s", r.Body)
+	}
+	p.raw(status, gpio.Edge{Active: true})
+	for range 11_500 {
+		p.raw(status, gpio.Edge{Active: false})
+	}
+	refused(t, wait(1), 503, "edges_lost") // the active edge is no longer kept
+	refused(t, wait(1_000_000), 400, "invalid_input")
+}
+
+func TestLostEdgesDoNotFillTheTimeline(t *testing.T) {
+	p := newPins()
+	j := start(t, p, core.Options{}).Take()
+	for i := range 300 {
+		p.raw(status, gpio.Edge{Active: i%2 == 0, Lost: 5})
+	}
+	j.Observe("gpio.read", `{"line":"status"}`, nil)
+	if r := j.Op("run.timeline", `{"limit":1000}`); strings.Count(r.Body, `"type":"edges_lost"`) > 10 {
+		t.Errorf("%d events for lost edges", strings.Count(r.Body, `"type":"edges_lost"`))
+	}
+}
+
+func TestAnotherClientsWaitDoesNotMoveOurs(t *testing.T) {
+	p := newPins()
+	j := start(t, p, core.Options{}).Take()
+	p.boardSets(status, "high")
+	onlooker := *j
+	onlooker.Run = ""
+	var w waited
+	onlooker.Observe("gpio.wait", `{"line":"status","timeout_ms":20}`, &w)
+	w = waited{}
+	j.Observe("gpio.wait", `{"line":"status","timeout_ms":20}`, &w)
+	if !w.Seen {
+		t.Error("the holder missed the edge that the onlooker saw")
+	}
+}
+
+func TestEdgesOfABoardThatWasUnpluggedDoNotCount(t *testing.T) {
+	p := newPins()
+	s := start(t, p, core.Options{})
+	j := s.Take()
+	p.boardSets(status, "high")
+	s.board.connect("")
+	refused(t, j.Op("gpio.read", `{"line":"status"}`), 503, "board_not_connected")
+	s.board.connect("mini")
+	var w waited
+	j.Observe("gpio.wait", `{"line":"status","timeout_ms":20}`, &w)
+	if w.Seen {
+		t.Errorf("an edge from before: %+v", w)
+	}
+	refused(t, j.Op("gpio.wait", `{"line":"status","timeout_ms":20,"from":0}`), 503, "edges_lost")
+}
+
+func TestAWaitEndsWhenTheBoardGoes(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		p := newPins()
+		s := start(t, p, core.Options{})
+		j := s.Take()
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			s.board.connect("")
+			if back {
+				_ = s.Op("gpio.status", "") // the driver sees it gone
+				s.board.connect("mini")
+			}
+		}()
+		began := time.Now()
+		want := map[bool]string{false: "board_not_connected", true: "board_changed"}[back]
+		refused(t, j.Op("gpio.wait", `{"line":"status","timeout_ms":8000}`), 503, want)
+		if took := time.Since(began); took > 3*time.Second {
+			t.Errorf("the wait went on for %v", took)
+		}
+	}
+}
+
+// The board driver answers late while it opens the port. That must not make a step longer.
+func TestStepsAreOnTimeWhileThePortOpens(t *testing.T) {
+	p := newPins()
+	s := start(t, p, core.Options{})
+	j := s.Take()
+	s.board.takes(150 * time.Millisecond)
+	steps := strings.Repeat(`{"line":"sensor","state":"active","ms":20},{"line":"sensor","state":"inactive","ms":20},`, 30)
+	var out struct {
+		Steps []struct {
+			ActualMS float64 `json:"actual_ms"`
+		}
+	}
+	j.Observe("gpio.sequence", `{"steps":[`+strings.TrimSuffix(steps, ",")+`]}`, &out)
+	for i, s := range out.Steps {
+		if s.ActualMS > 50 {
+			t.Errorf("step %d of 20 ms took %.1f ms", i+1, s.ActualMS)
+		}
 	}
 }
 

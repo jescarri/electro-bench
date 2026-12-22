@@ -102,7 +102,8 @@ Each feature has its operations in `jig reference`. In short:
 
   `set`, `press`, `sequence` and `read` return `next`: wait from there, and an edge that came before your wait is not missed. For a cause
   that is not a GPIO operation, such as a serial command, take `next` from `jig gpio read` first. `seen: false` is the firmware's
-  behaviour, not a jig error. Times under 20 ms are not reliable. A press stops, and its line goes idle, when you end the command.
+  behaviour, not a jig error. The errors `edges_lost` and `board_changed` mean that
+  the jig could not watch the whole time: they say nothing about the firmware. Times under 20 ms are not reliable. A press stops, and its line goes idle, when you end the command.
 - **WiFi or Bluetooth LE, one at a time.** The Pi's WiFi and Bluetooth share one radio, so while the jig's WiFi is on (either mode, or a
   scan) every Bluetooth LE start is refused with `radio_in_use`, and the other way round. The refusal names what holds the radio
   (`details.holder`, `details.use`) and the operation that frees it (`details.free`, such as `wifi.off`, `ble.device-stop` or

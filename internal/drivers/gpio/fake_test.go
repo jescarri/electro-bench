@@ -30,6 +30,11 @@ boards:
   - id: unwired
     chip: esp32
     usb: {vendor: "10c4", product: "ea60", serial: "3"}
+  - id: taken
+    chip: esp32
+    usb: {vendor: "10c4", product: "ea60", serial: "4"}
+    gpio:
+      fan: {pin: 5, direction: input, active: high}
 `
 
 // pins is a fake of the Pi's pins. Like the kernel, it keeps an output's level after the program that set it is gone.
@@ -41,6 +46,7 @@ type pins struct {
 	inputs map[int]func(gpio.Edge)
 	low    map[int]bool // the open line is active low
 	broken bool
+	taken  int // a pin that something else on the Pi uses
 }
 
 type change struct {
@@ -85,7 +91,7 @@ type fakeLine struct {
 func (p *pins) open(pin int, cfg gpio.LineConfig, onEdge func(gpio.Edge)) (gpio.Line, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.broken {
+	if p.broken || p.taken == pin {
 		return nil, errors.New("no such chip")
 	}
 	l := &fakeLine{pins: p, pin: pin, cfg: cfg}
@@ -157,7 +163,8 @@ func (p *pins) boardSets(pin int, level string) {
 type boards struct {
 	mu   sync.Mutex
 	id   string
-	busy bool // the board is being flashed
+	why  *core.Error   // why the board cannot be used, although it is known
+	slow time.Duration // how long an answer takes, as while the port opens
 }
 
 func (*boards) Name() string                       { return "board" }
@@ -178,17 +185,33 @@ func (b *boards) connect(id string) {
 func (b *boards) flashing(is bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.busy = is
+	b.why = nil
+	if is {
+		b.why = core.Refuse("board_busy", true, "A flash job is using the board.")
+	}
+}
+
+func (b *boards) portFails(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.id, b.why = id, core.Fail("port_unavailable", "The jig cannot open the port.")
+}
+
+func (b *boards) takes(t time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.slow = t
 }
 
 func (b *boards) ConnectedBoard() (id, chip string, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.busy {
-		return "", "", core.Refuse("board_busy", true, "A flash job is using the board.")
-	}
+	time.Sleep(b.slow)
 	if b.id == "" {
 		return "", "", core.Fail("board_not_connected", "No known board is connected.")
+	}
+	if b.why != nil {
+		return b.id, "esp32", b.why
 	}
 	return b.id, "esp32", nil
 }
@@ -208,4 +231,13 @@ func start(t *testing.T, p *pins, opts core.Options) setup {
 	b := &boards{id: "mini"}
 	j := jigtest.Start(t, opts, b, gpio.New(gpio.Options{Boards: cfg.Boards, Open: p.open}))
 	return setup{j, p, b}
+}
+
+// raw is the kernel reporting an edge, also one that follows edges it dropped.
+func (p *pins) raw(pin int, e gpio.Edge) {
+	p.mu.Lock()
+	f := p.inputs[pin]
+	p.mu.Unlock()
+	e.At = time.Now()
+	f(e)
 }

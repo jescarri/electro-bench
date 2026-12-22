@@ -27,11 +27,15 @@ type Driver struct {
 	opts Options
 	core *core.Core
 
-	mu    sync.Mutex
-	board string // whose lines are open; empty when no board is known and every pin is released
-	lines map[string]*line
-	held  []Line // the bench config's pins that are not lines of this board: released
-	none  bool   // no board is known, and every pin is in held
+	// follows is held from asking which board is connected until its lines are open, so that an old answer cannot undo a
+	// newer one. The answer can take a while, when the port is just opening, so mu is not held meanwhile: a press needs it.
+	follows sync.Mutex
+
+	mu         sync.Mutex
+	board      string // whose lines are open; empty when no board is known and every pin is released
+	lines      map[string]*line
+	held       map[int]Line // the bench config's pins that are not lines of this board: released
+	unreleased error        // why some of those are not
 
 	stop    chan struct{} // closed to end the watcher
 	watched sync.WaitGroup
@@ -83,8 +87,7 @@ func (d *Driver) watch() {
 		case <-d.stop:
 			return
 		case <-tick.C:
-			d.mu.Lock()
-			_ = d.use() // health and the operations report the error
+			_ = d.enter() // health and the operations report the error
 			d.mu.Unlock()
 		}
 	}
@@ -100,14 +103,13 @@ func (d *Driver) Flush(context.Context) error {
 // only assumed idle. Without a known board every pin is released: nothing says which wiring is right, and a driven
 // pin would feed current into a board without power.
 func (d *Driver) Safe(context.Context) error {
+	d.follows.Lock()
+	defer d.follows.Unlock()
+	id, _ := d.connected()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	id, why := d.connected()
-	if why != nil {
-		d.log.restart()
-		return d.release()
-	}
-	if err := d.open(id); err != nil {
+	defer d.log.restart()
+	if err := d.follow(id); err != nil {
 		return err
 	}
 	var errs []error
@@ -120,7 +122,6 @@ func (d *Driver) Safe(context.Context) error {
 			l.set = l.idle()
 		}
 	}
-	d.log.restart()
 	if err := errors.Join(errs...); err != nil {
 		_ = d.closeLines() // so that the next use opens them again
 		return err
@@ -137,7 +138,7 @@ func (d *Driver) Stop() error {
 	return d.closeLines()
 }
 
-// connected returns the board whose lines count: the connected one.
+// connected returns the board whose lines count, and why it cannot be used now. The ID is empty when no board is known.
 func (d *Driver) connected() (string, error) {
 	b, ok := core.Capability[core.ConnectedBoard](d.core)
 	if !ok {
@@ -145,48 +146,57 @@ func (d *Driver) connected() (string, error) {
 	}
 	id, _, err := b.ConnectedBoard()
 	var e *core.Error
-	if errors.As(err, &e) && e.Code == "board_busy" && d.board != "" {
-		return d.board, nil // it is being flashed, so it is still the same board
+	if id != "" && errors.As(err, &e) && e.Code == "board_busy" {
+		return id, nil // its lines can be used during a flash
 	}
 	return id, err
 }
 
-// use makes the connected board's lines the open ones; they start idle. When the board is gone, it releases the pins. An
-// error that does not say so, such as a port that cannot be read, leaves them alone. d.mu is held.
-func (d *Driver) use() error {
-	id, err := d.connected()
-	if err != nil {
-		var e *core.Error
-		if errors.As(err, &e) && (e.Code == "board_not_connected" || e.Code == "several_boards") {
-			_ = d.release() // tried again at the next look
-		}
+// enter locks d.mu, also when it returns an error, with the lines of the connected board open.
+func (d *Driver) enter() error {
+	d.follows.Lock()
+	defer d.follows.Unlock()
+	id, why := d.connected()
+	d.mu.Lock()
+	if err := d.follow(id); why == nil {
 		return err
 	}
-	return d.open(id)
+	return why // what could not be released is tried again at the next look
 }
 
-func (d *Driver) open(id string) error {
-	if id == d.board && d.lines != nil {
-		return nil
-	}
-	if err := d.closeLines(); err != nil {
-		return failed("the pins", err)
+// follow makes the lines of a board the open ones; they start idle. Without a board it releases every pin. d.mu is held.
+func (d *Driver) follow(id string) error {
+	if id == "" {
+		if d.lines != nil {
+			if err := d.closeLines(); err != nil {
+				return err
+			}
+		}
+		return d.hold(nil)
 	}
 	i := slices.IndexFunc(d.opts.Boards, func(b benchconfig.Board) bool { return b.ID == id })
 	if i < 0 {
 		return core.Broken("internal", "The bench config has no board %s.", id)
 	}
-	// Closing a line leaves its pin driven, so the pins that this board does not use are made inputs.
-	mine := map[int]bool{}
-	for _, cfg := range d.opts.Boards[i].GPIO {
-		mine[*cfg.Pin] = true
+	mine := d.opts.Boards[i].GPIO
+	var err error
+	if id != d.board || d.lines == nil {
+		if err = d.closeLines(); err != nil {
+			return failed("the pins", err)
+		}
+		d.log.discard()
+		err = d.open(id, mine)
 	}
-	if err := d.hold(mine); err != nil {
-		return failed("the pins", err)
-	}
+	// Closing a line leaves its pin driven, so the pins that this board does not use are made inputs. A pin of another
+	// board that cannot be had must not cost this board its lines.
+	d.unreleased = d.hold(mine)
+	return err
+}
+
+func (d *Driver) open(id string, mine map[string]benchconfig.Line) error {
 	lines := map[string]*line{}
-	for _, name := range slices.Sorted(maps.Keys(d.opts.Boards[i].GPIO)) {
-		cfg := d.opts.Boards[i].GPIO[name]
+	for _, name := range slices.Sorted(maps.Keys(mine)) {
+		cfg := mine[name]
 		l := &line{name: name, cfg: cfg}
 		l.set = l.idle()
 		hw, err := d.opts.Open(*cfg.Pin, LineConfig{Output: l.output(), OpenDrain: cfg.Drive == "open-drain", Pull: cfg.Pull,
@@ -204,36 +214,27 @@ func (d *Driver) open(id string) error {
 	return nil
 }
 
-// release makes an input of every pin in the bench config. d.mu is held.
-func (d *Driver) release() error {
-	if d.none {
-		return nil
+// hold makes an input of every pin in the bench config that is not one of mine. d.mu is held.
+func (d *Driver) hold(mine map[string]benchconfig.Line) error {
+	keep := map[int]bool{}
+	for _, cfg := range mine {
+		keep[*cfg.Pin] = true
 	}
-	if err := d.closeLines(); err != nil {
-		return err
-	}
-	if err := d.hold(map[int]bool{}); err != nil {
-		return err
-	}
-	d.none = true
-	return nil
-}
-
-// hold makes an input of every pin in the bench config that is not in seen. d.mu is held.
-func (d *Driver) hold(seen map[int]bool) error {
 	var errs []error
 	for _, b := range d.opts.Boards {
 		for name, cfg := range b.GPIO {
-			if seen[*cfg.Pin] {
+			if keep[*cfg.Pin] || d.held[*cfg.Pin] != nil {
 				continue
 			}
-			seen[*cfg.Pin] = true
 			hw, err := d.opts.Open(*cfg.Pin, LineConfig{Pull: "none"}, func(Edge) {})
 			if err != nil {
 				errs = append(errs, fmt.Errorf("line %s of board %s: %w", name, b.ID, err))
 				continue
 			}
-			d.held = append(d.held, hw)
+			if d.held == nil {
+				d.held = map[int]Line{}
+			}
+			d.held[*cfg.Pin] = hw
 		}
 	}
 	return errors.Join(errs...)
@@ -247,7 +248,7 @@ func (d *Driver) closeLines() error {
 	for _, hw := range d.held {
 		errs = append(errs, hw.Close())
 	}
-	d.board, d.lines, d.held, d.none = "", nil, nil, false
+	d.board, d.lines, d.held = "", nil, nil
 	return errors.Join(errs...)
 }
 
@@ -257,9 +258,9 @@ func failed(what string, err error) *core.Error {
 
 // Health implements core.Driver.
 func (d *Driver) Health(context.Context) core.Health {
-	d.mu.Lock()
+	err := d.enter()
 	defer d.mu.Unlock()
-	if err := d.use(); err != nil {
+	if err != nil {
 		var e *core.Error
 		if errors.As(err, &e) {
 			return core.Health{Reason: e.Reason}
@@ -267,6 +268,9 @@ func (d *Driver) Health(context.Context) core.Health {
 		return core.Health{Reason: err.Error()}
 	}
 	detail := map[string]any{"board": d.board, "lines": d.names()}
+	if d.unreleased != nil {
+		detail["not_released"] = d.unreleased.Error()
+	}
 	if len(d.lines) == 0 {
 		return core.Health{Reason: "The bench config has no gpio lines for board " + d.board + ".", Detail: detail}
 	}
@@ -279,11 +283,8 @@ func (d *Driver) names() []string {
 	return names
 }
 
-// find returns a line of the connected board. d.mu is held.
+// find returns a line of the connected board. d.mu is held, from enter.
 func (d *Driver) find(name string) (*line, error) {
-	if err := d.use(); err != nil {
-		return nil, err
-	}
 	l := d.lines[name]
 	if l == nil {
 		have := "it has none"
@@ -297,8 +298,11 @@ func (d *Driver) find(name string) (*line, error) {
 
 // take reserves output lines for one operation until the returned function is called.
 func (d *Driver) take(names ...string) (map[string]*line, func(), error) {
-	d.mu.Lock()
+	err := d.enter()
 	defer d.mu.Unlock()
+	if err != nil {
+		return nil, nil, err
+	}
 	taken := map[string]*line{}
 	for _, name := range names {
 		l, err := d.find(name)

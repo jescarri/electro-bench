@@ -37,7 +37,7 @@ type lineIn struct {
 
 type readOut struct {
 	lineOut
-	Next int `json:"next" jsonschema:"seq of the next edge: gpio.wait from here sees only what happens after this read"`
+	Next int `json:"next" jsonschema:"seq of the next edge: gpio.wait from here misses nothing after this read, and may return an edge from just before it"`
 }
 
 type setIn struct {
@@ -91,7 +91,7 @@ type sequenceOut struct {
 type waitIn struct {
 	Line      string `json:"line" jsonschema:"name of an input line in the bench config"`
 	Edge      string `json:"edge,omitempty" enum:"active,inactive,any" jsonschema:"what the line must change to; default any"`
-	From      *int   `json:"from,omitempty" jsonschema:"seq to start at, such as next from another gpio operation; default where the last wait on this line left off, or else the start of the run"`
+	From      *int   `json:"from,omitempty" jsonschema:"seq to start at, such as next from another gpio operation; default where your last wait on this line left off, or else the start of the run"`
 	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"give up after this time, up to 600000; default 10000"`
 }
 
@@ -115,9 +115,9 @@ func (d *Driver) Operations() []core.Operation {
 }
 
 func (d *Driver) status(context.Context, *core.Call, struct{}) (statusOut, error) {
-	d.mu.Lock()
+	err := d.enter()
 	defer d.mu.Unlock()
-	if err := d.use(); err != nil {
+	if err != nil {
 		return statusOut{}, err
 	}
 	out := statusOut{Board: d.board, Lines: []lineOut{}}
@@ -153,8 +153,11 @@ func (l *line) look() (lineOut, error) {
 
 func (d *Driver) read(_ context.Context, _ *core.Call, in lineIn) (readOut, error) {
 	next := d.log.position()
-	d.mu.Lock()
+	err := d.enter()
 	defer d.mu.Unlock()
+	if err != nil {
+		return readOut{}, err
+	}
 	l, err := d.find(in.Line)
 	if err != nil {
 		return readOut{}, err
@@ -181,15 +184,15 @@ func (d *Driver) set(_ context.Context, _ *core.Call, in setIn) (setOut, error) 
 func (d *Driver) change(l *line, active bool) (time.Time, error) {
 	err := l.hw.Set(active)
 	at := time.Now()
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	if err != nil {
 		if _, gone := d.connected(); gone != nil {
 			return at, gone // the line was closed because the board is
 		}
 		return at, failed("line "+l.name, err)
 	}
+	d.mu.Lock()
 	l.set = active
+	d.mu.Unlock()
 	return at, nil
 }
 
@@ -246,23 +249,33 @@ func (d *Driver) sequence(ctx context.Context, _ *core.Call, in sequenceIn) (seq
 // play sets lines at their times. When it is stopped, because the run ended or the client went away, or when a line
 // fails, the lines go to their idle state.
 func (d *Driver) play(ctx context.Context, lines map[string]*line, steps []stepIn) (out []stepOut, err error) {
-	defer func() {
-		if err != nil {
-			for _, l := range lines {
-				_, _ = d.change(l, l.idle())
-			}
-		}
-	}()
-	// A slow disk must not delay a step, so the timeline is written by the side.
-	events := make(chan map[string]any, len(steps))
+	// A slow disk must not delay a step or the way back to idle, so the timeline is written by the side. There is room for
+	// every event.
+	type event struct {
+		typ  string
+		data map[string]any
+	}
+	events := make(chan event, len(steps)+len(lines))
 	written := make(chan struct{})
 	go func() {
 		defer close(written)
 		for e := range events {
-			d.core.Event("gpio", "set", e)
+			d.core.Event("gpio", e.typ, e.data)
 		}
 	}()
-	defer func() { close(events); <-written }()
+	defer func() {
+		if err != nil {
+			for _, l := range lines {
+				if at, failed := d.change(l, l.idle()); failed != nil {
+					events <- event{"idle_failed", map[string]any{"line": l.name, "why": failed.Error()}}
+				} else {
+					events <- event{"set", map[string]any{"line": l.name, "state": state(l.idle()), "set_at": d.coreTime(at), "why": "interrupted"}}
+				}
+			}
+		}
+		close(events)
+		<-written
+	}()
 
 	var before time.Time // of the last step
 	for i, s := range steps {
@@ -278,7 +291,7 @@ func (d *Driver) play(ctx context.Context, lines map[string]*line, steps []stepI
 		}
 		before = at
 		step := stepOut{Line: s.Line, State: s.State, RequestedMS: s.MS, SetAt: d.coreTime(at)}
-		events <- map[string]any{"line": s.Line, "state": s.State, "set_at": step.SetAt}
+		events <- event{"set", map[string]any{"line": s.Line, "state": s.State, "set_at": step.SetAt}}
 		out = append(out, step)
 		if s.MS > 0 {
 			timer := time.NewTimer(time.Until(at.Add(time.Duration(s.MS) * time.Millisecond)))
@@ -296,7 +309,7 @@ func (d *Driver) play(ctx context.Context, lines map[string]*line, steps []stepI
 
 func ms(t time.Duration) float64 { return math.Round(float64(t.Microseconds())/10) / 100 }
 
-func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, error) {
+func (d *Driver) wait(ctx context.Context, call *core.Call, in waitIn) (waitOut, error) {
 	limit := time.Duration(in.TimeoutMS) * time.Millisecond
 	switch {
 	case in.TimeoutMS == 0:
@@ -307,37 +320,56 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 	if in.From != nil && *in.From < 0 {
 		return waitOut{}, core.BadInput("from must not be negative.")
 	}
-	now := func() (string, error) {
-		d.mu.Lock()
+	now := func() (*line, string, error) {
+		err := d.enter()
 		defer d.mu.Unlock()
+		if err != nil {
+			return nil, "", err
+		}
 		l, err := d.find(in.Line)
 		if err != nil {
-			return "", err
+			return nil, "", err
 		}
 		if l.output() {
-			return "", core.Refuse("line_is_output", false, "Line %s is an output: the jig sets it, so there is no edge of the board to wait for.", in.Line)
+			return nil, "", core.Refuse("line_is_output", false, "Line %s is an output: the jig sets it, so there is no edge of the board to wait for.", in.Line)
 		}
 		out, err := l.look()
-		return out.State, err
+		return l, out.State, err
 	}
-	if _, err := now(); err != nil {
+	watched, _, err := now()
+	if err != nil {
 		return waitOut{}, err
 	}
-	seq, want := d.log.from(in.Line), in.Edge
+	who := reader{call.Client, call.RunID, in.Line}
+	start, want := d.log.from(who), in.Edge
 	if in.From != nil {
-		seq = *in.From
+		if start = *in.From; start > d.log.position() {
+			return waitOut{}, core.BadInput("from is %d, but the next edge is number %d: the numbers start again when the jig's service does.", start, d.log.position())
+		}
 	}
 	if want == "any" {
 		want = ""
 	}
 	end := time.NewTimer(limit)
 	defer end.Stop()
+	seq := start
 	for over := false; ; {
 		e, next, wake := d.log.find(in.Line, want, seq)
 		if e != nil || over {
-			// "No edge" is only an observation while the line is still the board's.
-			s, err := now()
-			return waitOut{Seen: e != nil, Edge: e, State: s, Next: next}, err
+			l, s, err := now()
+			switch {
+			case err != nil:
+				return waitOut{}, err
+			case l != watched:
+				return waitOut{}, d.changed(in.Line)
+			case e == nil && d.log.missed(in.Line, start):
+				d.log.moveTo(who, next)
+				return waitOut{}, core.Fail("edges_lost", "Edges of line %s since number %d are lost: they came too fast, are too old, or are from before the board was "+
+					"plugged in. So the jig cannot say that there was none. The next one is number %d.", in.Line, start, next)
+			case e != nil:
+				d.log.moveTo(who, next)
+			}
+			return waitOut{Seen: e != nil, Edge: e, State: s, Next: next}, nil
 		}
 		seq = next
 		select {
@@ -346,6 +378,20 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 		case <-end.C:
 			over = true
 		case <-wake:
+		case <-time.After(200 * time.Millisecond): // to notice a board that is gone
+			d.mu.Lock()
+			same := d.lines[in.Line] == watched
+			d.mu.Unlock()
+			if !same {
+				if _, _, err := now(); err != nil {
+					return waitOut{}, err
+				}
+				return waitOut{}, d.changed(in.Line)
+			}
 		}
 	}
+}
+
+func (*Driver) changed(line string) error {
+	return core.Fail("board_changed", "The board was unplugged or swapped while the jig waited for an edge on line %s.", line)
 }

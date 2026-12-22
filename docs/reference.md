@@ -546,7 +546,7 @@ Observed:
 | `idle` | string |  | the state of an output in the jig's safe state |
 | `level` | string |  | the level on the wire now. One of high, low |
 | `line` | string |  |  |
-| `next` | integer |  | seq of the next edge: gpio.wait from here sees only what happens after this read |
+| `next` | integer |  | seq of the next edge: gpio.wait from here misses nothing after this read, and may return an edge from just before it |
 | `pin` | integer |  | the Pi's BCM pin number |
 | `pull` | string |  |  |
 | `set` | string |  | what the jig last set an output to |
@@ -637,7 +637,7 @@ Input:
 | Field | Type | | Description |
 | --- | --- | --- | --- |
 | `edge` | string |  | what the line must change to; default any. One of active, inactive, any |
-| `from` | integer |  | seq to start at, such as next from another gpio operation; default where the last wait on this line left off, or else the start of the run |
+| `from` | integer |  | seq to start at, such as next from another gpio operation; default where your last wait on this line left off, or else the start of the run |
 | `line` | string | required | name of an input line in the bench config |
 | `timeout_ms` | integer |  | give up after this time, up to 600000; default 10000 |
 
