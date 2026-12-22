@@ -21,7 +21,7 @@ an agent cannot do.
 - `hardware/auto-reset/bench/`: benchctl plan for the add-on alone, and its captures  (ticket 04)
 - `hardware/auto-reset/results/`: scope captures and test output from the compute board  (tickets 05, 06)
 - `deploy/bench.example.yaml`: entry for the compute board  (ticket 05)
-- `docs/installed-software.md`: ngspice (02), benchctl (04), and the compute board's flash backup (05)
+- `docs/installed-software.md`: ngspice (02), KiCad (03), benchctl (04), and the compute board's flash backup (05)
 - `compute-board.kicad_sch` in the separate `compute-board` repo: the note next to U3, as its own PR
   there. A first version is in that repo's working copy, not committed  (ticket 06)
 

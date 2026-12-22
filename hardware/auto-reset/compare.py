@@ -27,7 +27,7 @@ CONNECTORS = {
     "P3": {"1": ("EN", "EN")},
     "P4": {"1": ("IO0", "IO0")},
 }
-SERIAL = [{"TXD", "RXD0"}, {"RXD", "TXD0"}]  # one resistor each
+SERIAL = [{"TXD", "RXD0"}, {"RXD", "TXD0"}]  # one resistor each, and nothing else on these nets
 
 # Simulation node -> net, for the nets that reach a connector. The nets inside the add-on only have to match one to one.
 OUTSIDE = {"0": "GND", "dtr": "DTR", "rts": "RTS", "en": "EN", "io0": "IO0"}
@@ -80,8 +80,16 @@ def read_schematic(path):
     return parts
 
 
-def same_value(a, b):
-    return a == b if isinstance(b, str) else abs(number(a) - b) <= 1e-6 * b
+def value_problem(ref, drawn, simulated):
+    if isinstance(simulated, str):
+        same = drawn == simulated
+    else:
+        try:
+            same = abs(number(drawn) - simulated) <= 1e-6 * simulated
+        except ValueError as e:
+            return [f"{ref}: {e}"]
+        simulated = f"{simulated:g}"
+    return [] if same else [f"{ref} is {drawn}, the simulation has {simulated}"]
 
 
 def main():
@@ -107,10 +115,15 @@ def main():
     serial = {r: p for r, p in schematic.items() if p["sim"] == "Rser"}
     for ref, part in serial.items():
         del schematic[ref]
-        if not same_value(part["value"], rser):
-            problems.append(f"{ref} is {part['value']}, the simulation has {rser:g}")
+        problems += value_problem(ref, part["value"], rser)
     if sorted(sorted(map(str, p["pins"].values())) for p in serial.values()) != sorted(map(sorted, SERIAL)):
         problems.append("the serial resistors must be one from TXD to RXD0 and one from RXD to TXD0")
+
+    serial_nets = set().union(*SERIAL)
+    for ref, part in schematic.items():
+        for pin, net in part["pins"].items():
+            if net in serial_nets:
+                problems.append(f"{ref} pin {pin} is on the serial net {net}")
 
     drawn = {}
     for ref, part in schematic.items():
@@ -130,8 +143,7 @@ def main():
             continue
         ref = drawn[name]
         part = schematic[ref]
-        if not same_value(part["value"], value):
-            problems.append(f"{ref} is {part['value']}, the simulation has {value if isinstance(value, str) else f'{value:g}'}")
+        problems += value_problem(ref, part["value"], value)
         nets = [part["pins"].get(part["names"].get(p)) for p in PINS[name[0]]]
         if name[0] in "RC" and any(net_of.get(n, w) != w or node_of.get(w, n) != n for n, w in zip(nodes, nets)):
             nets.reverse()  # a resistor or this capacitor may be either way round

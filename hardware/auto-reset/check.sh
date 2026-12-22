@@ -3,7 +3,7 @@
 # Prints each problem; exits 1 if there is any, 2 if a program is missing.
 #
 #   check.sh                      auto-reset.kicad_sch
-#   check.sh other.kicad_sch      another file, such as a copy with a mistake in it: this has to fail
+#   check.sh other.kicad_sch      another file, in any folder, such as a copy with a mistake in it: this has to fail
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 sch=${1:-$here/auto-reset.kicad_sch}
@@ -16,6 +16,11 @@ done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failed=0
+
+# On a copy next to the project's own files, so that a schematic from another folder finds the connector symbols too.
+cp "$sch" "$work/auto-reset.kicad_sch"
+cp "$here/auto-reset.kicad_pro" "$here/auto-reset.kicad_sym" "$here/sym-lib-table" "$work/"
+sch=$work/auto-reset.kicad_sch
 
 # Warnings count too: there are none, so a new one is worth a look.
 if kicad-cli sch erc --severity-all --exit-code-violations --output "$work/erc.rpt" "$sch" >"$work/erc.log" 2>&1; then

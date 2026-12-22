@@ -11,7 +11,8 @@ pressing its buttons: RTS low pulls EN low, DTR low pulls IO0 low, and both low 
 | `checks.md` | What was measured on the adapter, the parts and the compute board |
 
 After changing the schematic, run `./check.sh` and write the PDF again:
-`kicad-cli sch export pdf -o auto-reset.pdf auto-reset.kicad_sch`. If a value changed, change it in `sim/run.sh` too and run that.
+`kicad-cli sch export pdf -o auto-reset.pdf auto-reset.kicad_sch`. If a part or a value changed, change it in the simulation too (`sim/run.sh`
+or `sim/circuit.cir`) and run `sim/run.sh`.
 There are no exclusions from the electrical rules check.
 
 ## Parts
@@ -53,7 +54,8 @@ Part names are those of the schematic. Color bands are for 1 % resistors with fi
 
 ## Wiring
 
-Adapter names are as printed next to its 9-pin **side row**. Do not use the 6-pin header at the end of the adapter: its order is different.
+The adapter has a row of 9 holes on each long edge. Use the one that **starts with DCD at the USB end and ends with TXD**; "side row" means that one
+everywhere here. Do not use the opposite row (PWREN to GND) or the 6-pin header at the end: they have other signals. Names are as printed.
 
 | P1 pin, from the USB end | Adapter | Goes to | Compute board |
 | --- | --- | --- | --- |
@@ -87,7 +89,8 @@ Inside the add-on:
 2. **Tell the types apart.** Q1 and Q3 are `A1SHB`; Q2 and Q4 are the BSS138. In diode mode, the BSS138 conducts with red on S and black on D,
    the A1SHB with red on D and black on S. First touch G to S on each, so that it is off.
 3. **C1** is 3.2 mm long and fits across two neighboring perfboard pads. Place C1, R2 and D1 close to Q2 G.
-4. **Adapter.** Solder the male header into the side row. Set the voltage jumper to 3.3 V.
+4. **Adapter.** Solder the male header into the side row, the one from DCD to TXD. Set the voltage jumper to 3.3 V. The header has no key and fits both
+   ways round, so mark "USB" next to P1 pin 1 on the add-on. Plugged in backwards, the adapter's RTS would be on the add-on's GND.
 5. **P2.** Crimp contacts for positions 2, 3 and 4 only. To find pin 1 on J3, use a multimeter with the board unpowered: pin 4 has continuity
    to GND, and pin 1 to the plus side of the V_BAT connector.
 6. **Wires.** Keep all of them under about 20 cm. Solder P3 to J6 and P4 to J2 only after the checks below pass, and hold them with tape or
@@ -102,7 +105,7 @@ Do these in order, and stop at the first one that is wrong.
 2. **Adapter alone, plugged into USB, port closed.** Measure TXD, RTS and DTR to GND: each about 3.3 V. **If any reads 5 V, stop** and check the
    voltage jumper. Write RTS and DTR down to 0.01 V: below 3.1 V, the delay on EN can get too short.
 3. **Add-on alone, unpowered.** No continuity between any two of GND, RTS, DTR, TXD, RXD, EN and IO0. From P1 pin 9 to P2 pin 2, and from P1 pin 5 to
-   P2 pin 3: 1 kΩ each.
+   P2 pin 3: 1 kΩ each. From P1 pin 3 (GND) to P2 pin 4, Q2 S and Q4 S: continuity.
 4. **Add-on alone, unpowered.** P1 pin 6 (VCC) has no continuity to anything on the add-on, and P2 position 1 has no contact in it.
 5. **The test with the dummy load** (ticket 04) passes.
 
