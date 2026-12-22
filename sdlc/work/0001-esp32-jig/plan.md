@@ -330,3 +330,13 @@ also needs the auto-reset circuit on the FTDI adapter.
     messages, 2,993 notifications).
   So N3 holds at a quarter and at half of what the line carries, and fails only when the line is full for 10 minutes. Whether N3 means a full line
   is for the spec.
+- **WiFi and Bluetooth LE are exclusive** (spec R35, decided by Jesus on 2026-12-22, ticket 14). The core keeps **claims**: a driver claims a
+  shared resource (`Core.Claim`, `Core.Unclaim`), and while another driver holds it the claim is refused with `<resource>_in_use`, naming the
+  holder, its use and the operation that frees it. The core does not know what the resource is. The WiFi driver claims `radio` in either mode and
+  while it scans; the Bluetooth LE driver claims it for a scan, a connection and the device role, and frees it when none is left. Each frees it
+  in its safe state. `jigd --ble-own-radio` (with `--ble-adapter`) is for an adapter with its own radio, which never claims it: the dongle in
+  `sdlc/inbox/bluetooth-dongle.md`. The tests use a fake driver that claims the radio (`jigtest.RadioUser`). The full run checks on the bench
+  that `ble scan` is refused while the access point runs.
+- **N3 is measured at a quarter of the line** (spec N3 as revised), in two runs, one with WiFi and MQTT and one with Bluetooth LE: `make soak`
+  runs both with a rest of 60 s between them. The full run and the soak pause 3 s between steps (`PAUSE`), at Jesus's request: the Pi and the
+  board are low-power devices.

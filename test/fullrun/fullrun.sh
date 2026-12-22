@@ -8,6 +8,9 @@
 # PlatformIO (the test firmware), ESP-IDF in $IDF_PATH or ~/esp/esp-idf and arduino-cli (the two samples, on an ESP32).
 # The web proxy is used with curl, as a browser would.
 #
+# It pauses PAUSE seconds (default 3) between steps, and lets the board settle after the WiFi goes off: the Pi and the board are
+# low-power devices. WiFi and Bluetooth LE run one after the other, never at once (R35).
+#
 # Exit codes: 0 every step passed; 2 the jig failed or refused (a jig error, never the board's fault); 3 the board did not do what
 # the step expects; 64 wrong use; any other, such as 1, this script or this machine failed. The record and summary.txt are in test/fullrun/out/<run>/.
 set -euo pipefail
@@ -27,7 +30,7 @@ started=$(date +%s)
 
 # begin <name>: a new step. While the test firmware runs, the step's name goes into the serial log and the timeline too.
 begin() {
-	[[ $step == start ]] || done_steps+=("$step")
+	[[ $step == start ]] || { done_steps+=("$step"); sleep "${PAUSE:-3}"; }
 	step=$1
 	say "step $step"
 	if $testfw; then ask "echo fullrun step $step" "fullrun step $step" >/dev/null; fi
@@ -102,6 +105,10 @@ reach() {
 	a=$(ask 'tcp-try 1.1.1.1 80' 'tcp-try 1.1.1.1 80 (connected|failed) after (\d+) ms' 10000)
 	if [[ $(field observed.groups.0 <<<"$a") == connected ]] || (($(field observed.groups.1 <<<"$a") < 1000)); then echo reached; else echo blocked; fi
 }
+if $bluetooth; then
+	# WiFi and Bluetooth LE share the Pi 4's radio, so the jig refuses Bluetooth LE while its access point runs (R35).
+	refused radio_in_use ble scan --timeout-ms 500
+fi
 found=$(dns)
 [[ $found == failed ]] || board_error "example.com resolves without internet: $found"
 found=$(reach)

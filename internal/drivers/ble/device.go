@@ -339,6 +339,7 @@ func (d *Driver) stopDevice(why string) {
 	if dev == nil {
 		return
 	}
+	defer d.settleRadio()
 	dev.endScript(d, "device_stopped")
 	_ = call(dev.conn, d.adapterPath(), "org.bluez.LEAdvertisingManager1.UnregisterAdvertisement", advertPath).Err
 	_ = call(dev.conn, d.adapterPath(), "org.bluez.GattManager1.UnregisterApplication", appPath).Err
@@ -370,6 +371,10 @@ func (d *Driver) deviceStart(_ context.Context, _ *core.Call, in deviceStartIn) 
 	if _, err := d.runningDevice(); err == nil {
 		return deviceStartOut{}, core.Refuse("ble_device_running", false, "The jig is a Bluetooth LE device already; stop it first with ble.device-stop.")
 	}
+	if err := d.useRadio("device"); err != nil {
+		return deviceStartOut{}, err
+	}
+	defer d.settleRadio()
 	conn, err := d.ready()
 	if err != nil {
 		return deviceStartOut{}, err

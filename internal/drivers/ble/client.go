@@ -165,6 +165,7 @@ func (d *Driver) stopClient(why string) {
 	if c == nil {
 		return
 	}
+	defer d.settleRadio()
 	c.mu.Lock()
 	on := c.connected
 	c.connected = false
@@ -268,6 +269,18 @@ func (d *Driver) scan(ctx context.Context, _ *core.Call, in scanIn) (scanOut, er
 	if err := d.onChip(); err != nil {
 		return scanOut{}, err
 	}
+	if err := d.useRadio("scan"); err != nil {
+		return scanOut{}, err
+	}
+	d.mu.Lock()
+	d.scanning++
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.scanning--
+		d.mu.Unlock()
+		d.settleRadio()
+	}()
 	conn, err := d.ready()
 	if err != nil {
 		return scanOut{}, err
@@ -367,6 +380,10 @@ func (d *Driver) connect(ctx context.Context, _ *core.Call, in connectIn) (servi
 				address(old.path)).With("connected", address(old.path))
 		}
 	}
+	if err := d.useRadio("client"); err != nil {
+		return servicesOut{}, err
+	}
+	defer d.settleRadio()
 	conn, err := d.ready()
 	if err != nil {
 		return servicesOut{}, err

@@ -28,9 +28,16 @@ type bench struct {
 
 func start(t *testing.T, opts fakebluez.Options, more ...core.Driver) *bench {
 	t.Helper()
+	return startWith(t, ble.Options{}, opts, more...)
+}
+
+// startWith is start with options for the driver; their Bus is the private one.
+func startWith(t *testing.T, bleOpts ble.Options, opts fakebluez.Options, more ...core.Driver) *bench {
+	t.Helper()
 	bus := fakebluez.Bus(t)
 	bz := fakebluez.Start(t, bus, opts)
-	drivers := append([]core.Driver{ble.New(ble.Options{Bus: bus})}, more...)
+	bleOpts.Bus = bus
+	drivers := append([]core.Driver{ble.New(bleOpts)}, more...)
 	j := jigtest.Start(t, core.Options{}, drivers...)
 	return &bench{Jig: j, bluez: bz, bus: bus}
 }

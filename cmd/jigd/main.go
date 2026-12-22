@@ -43,6 +43,8 @@ type config struct {
 	listen, data, bench, esptool string
 	wifi, uplink, wifiNetwork    string
 	proxy, mqtt                  string
+	bleAdapter                   string
+	bleOwnRadio                  bool
 	idle                         time.Duration
 	diskLimit                    size
 	uploadLimit                  size
@@ -95,6 +97,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fs.StringVar(&cfg.wifi, "wifi", "wlan0", "interface of the test WiFi")
 	fs.StringVar(&cfg.uplink, "uplink", "eth0", "interface of the Ethernet side, for internet access on the test WiFi")
 	fs.StringVar(&cfg.wifiNetwork, "wifi-network", "192.168.50.0/24", "IPv4 network of the jig's access point, /16 to /28")
+	fs.StringVar(&cfg.bleAdapter, "ble-adapter", "hci0", "Bluetooth adapter of the jig")
+	fs.BoolVar(&cfg.bleOwnRadio, "ble-own-radio", false, "the Bluetooth adapter has a radio of its own, such as a USB adapter, so Bluetooth LE and WiFi may run at once")
 	fs.DurationVar(&cfg.idle, "idle", 10*time.Minute, "a hold without operations expires after this time")
 	fs.Var(&cfg.diskLimit, "disk-limit", "old runs and bundles are deleted above this size")
 	fs.Var(&cfg.uploadLimit, "upload-limit", "larger uploads are refused")
@@ -150,7 +154,8 @@ func serve(ctx context.Context, cfg config, tokens auth.Store) error {
 		Log: log, Version: version, DataDir: cfg.data, IdleTimeout: cfg.idle, DiskLimit: int64(cfg.diskLimit),
 		UploadLimit: int64(cfg.uploadLimit),
 	}, drivers.All(drivers.Config{Bench: bench, Esptool: cfg.esptool, WiFi: cfg.wifi, Uplink: cfg.uplink, WiFiNetwork: network,
-		ProxyListen: cfg.proxy, MQTTListen: cfg.mqtt, Tokens: tokens, Log: log})...)
+		ProxyListen: cfg.proxy, MQTTListen: cfg.mqtt, BLEAdapter: cfg.bleAdapter, BLEOwnRadio: cfg.bleOwnRadio, Tokens: tokens,
+		Log: log})...)
 	if err != nil {
 		return err
 	}
