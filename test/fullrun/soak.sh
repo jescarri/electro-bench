@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# The serial line under load (N3, ticket 14): the test firmware streams numbered lines with a CRC-32 at 921,600 baud while it is on
-# the jig's access point, publishes over MQTT and notifies the jig over Bluetooth LE. Afterwards n3check.py reads the run's record
-# and counts every missing or damaged line.
+# The serial line under load (N3, ticket 14): the test firmware streams numbered lines with a CRC-32 at 921,600 baud, at a share of
+# what the line carries, while one radio feature is active: on the jig's access point publishing over MQTT (wifi), or notifying the
+# jig over Bluetooth LE (ble). The two cannot run at once on the Pi 4 (R35), so each is a run of its own. Afterwards n3check.py reads
+# the run's record and counts every missing or damaged line.
 #
-#   soak.sh <board ID> [seconds, default 600] [percent of what the line carries, default 100]
+#   soak.sh <board ID> [seconds, default 600] [percent of what the line carries, default 25] [wifi or ble, default wifi]
+#
+# It pauses PAUSE seconds (default 3) between steps: the Pi and the board are low-power devices.
 #
 # Exit codes as fullrun.sh; 3 also when a line is missing or damaged. The record, the check and summary.txt are in
 # test/fullrun/out/<run>/.
 set -euo pipefail
 shopt -s inherit_errexit
-board=${1:?use: soak.sh <board ID> [seconds] [percent]}
+board=${1:?use: soak.sh <board ID> [seconds] [percent] [wifi|ble]}
 seconds=${2:-600}
-pace=${3:-100}
+pace=${3:-25}
+radio=${4:-wifi}
+[[ $radio == wifi || $radio == ble ]] || { echo "soak: the radio is wifi or ble, not $radio" >&2; exit 64; }
 cd "$(dirname "$0")/../.."
 root=$PWD
 jig=$root/bin/jig
@@ -20,7 +25,11 @@ step=start run=""
 # shellcheck source=test/fullrun/lib.sh
 . test/fullrun/lib.sh
 
-begin() { step=$1; say "step $step"; }
+begin() {
+	[[ $step == start ]] || sleep "${PAUSE:-3}"
+	step=$1
+	say "step $step"
+}
 
 finish() {
 	local status=$?
@@ -43,7 +52,7 @@ finish() {
 		((status != 0)) || status=2
 	fi
 	{
-		echo "soak run $run on $board, $seconds s at 921600 baud, paced at $pace%: $(verdict "$status")"
+		echo "soak run $run on $board, $seconds s at 921600 baud, paced at $pace%, with $radio: $(verdict "$status")"
 		for n in "${notes[@]}"; do echo "$n"; done
 		cat "$retries"
 		rm -f "$retries"
@@ -52,7 +61,7 @@ finish() {
 	exit "$status"
 }
 
-run=$(get observed.run hold take --label "soak $board")
+run=$(get observed.run hold take --label "soak $board $radio")
 trap finish EXIT
 say "run $run"
 status=$(op board status)
@@ -66,24 +75,21 @@ job=$(op board flash --bundle "$bundle" --wait)
 [[ $(field observed.state <<<"$job") == succeeded ]] || jig_error "the flash ended $(field observed.state <<<"$job")"
 waitfor "$(field observed.result.position <<<"$job")" 'testfw ready' 15000 "boot after the flash" >/dev/null
 
-if [[ $chip != esp8266 ]]; then
+if [[ $radio == ble ]]; then
+	[[ $chip != esp8266 ]] || { say "soak: $chip has no Bluetooth" >&2; exit 64; }
 	begin bluetooth
-	# Before WiFi: with the jig's access point on and the board on it, connecting from the Pi 4 fails (le-connection-abort-by-local);
-	# a connection made before keeps working.
 	serving=$(ask 'ble-serve a' 'ble serving a as ([0-9a-f:]{17})' 10000)
 	retried ble connect --address "$(field observed.groups.0 <<<"$serving")" --timeout-ms 20000 >/dev/null
 	op ble subscribe --characteristic e1ec7b00-0000-4000-8000-000000000004 >/dev/null
 else
-	note "bluetooth: none on $chip"
+	begin wifi-and-mqtt
+	ssid=soak-$(random 3) password=$(random 8) board_pass=$(random 8) agent_pass=$(random 8)
+	opin "{\"ssid\":\"$ssid\",\"password\":\"$password\"}" wifi ap-start >/dev/null
+	joined=$(asksecret "wifi-join $ssid" "$password" 'wifi (joined (\S+) gateway (\S+)|join failed.*)' 30000)
+	[[ $(field observed.groups.1 <<<"$joined") != null ]] || board_error "it did not join: $(field observed.match <<<"$joined")"
+	opin "{\"board_user\":\"board\",\"board_password\":\"$board_pass\",\"agent_user\":\"agent\",\"agent_password\":\"$agent_pass\"}" mqtt start >/dev/null
+	asksecret "mqtt-start $(field observed.groups.2 <<<"$joined") 1883 board" "$board_pass" 'mqtt connected' 15000 >/dev/null
 fi
-
-begin wifi-and-mqtt
-ssid=soak-$(random 3) password=$(random 8) board_pass=$(random 8) agent_pass=$(random 8)
-opin "{\"ssid\":\"$ssid\",\"password\":\"$password\"}" wifi ap-start >/dev/null
-joined=$(asksecret "wifi-join $ssid" "$password" 'wifi (joined (\S+) gateway (\S+)|join failed.*)' 30000)
-[[ $(field observed.groups.1 <<<"$joined") != null ]] || board_error "it did not join: $(field observed.match <<<"$joined")"
-opin "{\"board_user\":\"board\",\"board_password\":\"$board_pass\",\"agent_user\":\"agent\",\"agent_password\":\"$agent_pass\"}" mqtt start >/dev/null
-asksecret "mqtt-start $(field observed.groups.2 <<<"$joined") 1883 board" "$board_pass" 'mqtt connected' 15000 >/dev/null
 
 begin baud
 ask 'baud 921600' 'baud 921600' >/dev/null

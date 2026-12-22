@@ -22,6 +22,8 @@ type Config struct {
 	WiFiNetwork netip.Prefix // of the access point
 	ProxyListen string       // address of the web proxy
 	MQTTListen  string       // the agent's side of the broker
+	BLEAdapter  string       // Bluetooth adapter, such as hci0
+	BLEOwnRadio bool         // the adapter does not share the WiFi's radio
 	Tokens      wifi.Tokens
 	Log         *slog.Logger
 }
@@ -33,6 +35,6 @@ func All(cfg Config) []core.Driver {
 		wifi.New(wifi.Options{Interface: cfg.WiFi, Uplink: cfg.Uplink, Network: cfg.WiFiNetwork, ProxyListen: cfg.ProxyListen,
 			Tokens: cfg.Tokens, Log: cfg.Log}),
 		mqtt.New(mqtt.Options{AgentListen: cfg.MQTTListen, Log: cfg.Log}),
-		ble.New(ble.Options{Log: cfg.Log}),
+		ble.New(ble.Options{Adapter: cfg.BLEAdapter, OwnRadio: cfg.BLEOwnRadio, Log: cfg.Log}),
 	}
 }

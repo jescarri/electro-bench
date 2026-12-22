@@ -355,14 +355,14 @@ func (l *logBuffer) String() string {
 }
 
 // startJig runs the service with the WiFi driver on fakes, and returns a client that holds the jig.
-func startJig(t *testing.T, f *fakes, change func(*wifi.Options)) (*jigtest.Jig, *logBuffer) {
+func startJig(t *testing.T, f *fakes, change func(*wifi.Options), others ...core.Driver) (*jigtest.Jig, *logBuffer) {
 	t.Helper()
 	opts := f.options()
 	if change != nil {
 		change(&opts)
 	}
 	log := &logBuffer{}
-	j := jigtest.Start(t, core.Options{Log: slog.New(slog.NewTextHandler(io.MultiWriter(log), nil))}, wifi.New(opts))
+	j := jigtest.Start(t, core.Options{Log: slog.New(slog.NewTextHandler(io.MultiWriter(log), nil))}, append([]core.Driver{wifi.New(opts)}, others...)...)
 	return j.Take(), log
 }
 

@@ -63,7 +63,7 @@ static BLERemoteCharacteristic remote(const String &service, const String &chr) 
   return c;
 }
 
-static Command bleConnect("ble-connect", "<name> [timeout_ms]: scan for a device with this name and connect to it", [](const String &args) {
+static Command bleConnect("ble-connect", "<name> [timeout_ms]: scan for a device with this name and connect to it, each within the time limit (default 10000)", [](const String &args) {
   String w[2];
   int n = words(args, w, 2);
   if (n < 1) {
@@ -94,7 +94,8 @@ static Command bleConnect("ble-connect", "<name> [timeout_ms]: scan for a device
   }
   client = BLE.createClient();
   client.onDisconnect([](BLEClient &, const BLEConnInfo &, uint8_t reason) { Serial.printf("ble lost reason 0x%02x\n", reason); });
-  BTStatus s = client.connect(found);
+  // The connection gets the whole time limit too: from the Pi, setting it up has taken up to 10 s, past the library's 5 s.
+  BTStatus s = client.connect(found, timeout);
   if (!s) {
     Serial.printf("ble connect failed: %s\n", s.toString());
     return;

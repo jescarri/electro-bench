@@ -66,6 +66,16 @@ retried() {
 	op "$@"
 }
 
+# refused <code> <command...>: the jig must refuse the command (exit 4) with that code; anything else ends the run as a jig error.
+refused() {
+	local want=$1 answer status=0
+	shift
+	answer=$("$jig" "$@" 2>&1) || status=$?
+	if ((status != 4)) || [[ $(field error.code <<<"$answer" 2>/dev/null) != "$want" ]]; then
+		jig_error "jig $1 $2 should be refused with $want, but ended with exit $status: $answer"
+	fi
+}
+
 # opin <json> <command...>: as op, with the input as JSON on standard input, for passwords that must not be in the process list.
 opin() {
 	local input=$1 answer status=0

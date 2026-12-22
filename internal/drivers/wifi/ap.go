@@ -113,9 +113,13 @@ func (d *Driver) apStart(ctx context.Context, _ *core.Call, in apIn) (apOut, err
 	if mode != modeOff {
 		return apOut{}, refuse(mode, modeOff)
 	}
+	if err := d.claimRadio(modeAP); err != nil {
+		return apOut{}, err
+	}
 	ap, err := d.startAP(ctx, in)
 	if err != nil {
 		_ = d.restoreNetwork(context.WithoutCancel(ctx))
+		d.freeRadio()
 		return apOut{}, core.Fail("wifi_failed", "The access point did not start: %s", scrub(err.Error(), in.Password))
 	}
 	d.mu.Lock()

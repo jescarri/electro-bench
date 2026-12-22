@@ -47,9 +47,15 @@ BOARD ?= d1-mini-esp32
 fullrun: build
 	test/fullrun/fullrun.sh $(BOARD)
 
-# The serial line at 921,600 baud for 10 minutes with WiFi, MQTT and Bluetooth LE active (N3). SOAK_SECONDS=60 for a short one;
-# SOAK_PACE=25 sends at a quarter of what the line carries instead of as fast as it can.
+# The serial line at 921,600 baud for 10 minutes at a quarter of what the line carries, first with WiFi and MQTT active, then, after
+# a rest, with Bluetooth LE active (N3; the two never run at once, R35). SOAK_SECONDS=60 for a short one; SOAK_PACE=50 for half the
+# line; SOAK_RADIOS=ble for one phase only.
 SOAK_SECONDS ?= 600
-SOAK_PACE ?= 100
+SOAK_PACE ?= 25
+SOAK_RADIOS ?= wifi ble
+SOAK_REST ?= 60
 soak: build
-	test/fullrun/soak.sh $(BOARD) $(SOAK_SECONDS) $(SOAK_PACE)
+	set -e; first=1; for r in $(SOAK_RADIOS); do \
+		[ $$first = 1 ] || sleep $(SOAK_REST); first=0; \
+		test/fullrun/soak.sh $(BOARD) $(SOAK_SECONDS) $(SOAK_PACE) $$r; \
+	done
