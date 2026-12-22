@@ -30,7 +30,7 @@ resets, flashes and reads the compute board as it does the D1 Mini.
 
 - R1: RTS asserted alone pulls EN low. DTR asserted alone pulls IO0 low. With both or neither asserted, the add-on pulls neither
   low, apart from the delay in R2. "Asserted" means the adapter's pin is low. (1, 3)
-- R2: EN stays low for 5 to 15 ms after RTS is released, also when DTR is asserted at that moment. The jig changes the two lines one
+- R2: EN stays below 0.6 V for 2 to 25 ms after RTS is released, also when DTR is asserted at that moment. The jig changes the two lines one
   after the other, and without this delay the ESP32 could start before IO0 is low. (1)
 - R3: A reset into the bootloader through the jig starts the ROM bootloader, shown by the boot mode in the serial log. (1)
 - R4: The first line of the boot log is recorded in 20 of 20 resets through the jig: 10 into firmware, 10 into the bootloader. (1, 2)
@@ -67,7 +67,7 @@ Each channel has a P-channel MOSFET that decodes the two lines and an N-channel 
 | --- | --- | --- |
 | P-MOSFET (A1SHB) | source DTR, gate RTS | source RTS, gate DTR |
 | From its drain to the N-MOSFET's gate | 1 kΩ, then a 1N4148, cathode towards the gate | direct |
-| N-MOSFET's gate to GND | 100 kΩ and 100 nF | 100 kΩ |
+| N-MOSFET's gate to GND | 150 kΩ and 100 nF | 100 kΩ |
 | N-MOSFET (BSS138) | drain EN, source GND | drain IO0, source GND |
 
 TXD and RXD each have 1 kΩ in series. The add-on has no pull-ups and no capacitor on EN or IO0. It takes its power from the RTS and
@@ -75,10 +75,12 @@ DTR lines, so the adapter's VCC pin is not used.
 
 - **Strength.** The supervisor U3 pushes EN up with an estimated 15 mA when EN is held near 0 V. The BSS138 takes that to GND with a
   few ohms. In the usual circuit the current would go into the RTS pin, which is specified for 0.5 V at 2 mA.
-- **Delay.** The 100 nF discharges through 100 kΩ from about 2.7 V to the BSS138's threshold (0.8 to 1.5 V), which takes 6 to 12 ms.
-  The 1N4148 is needed: without it, the P-MOSFET's body diode would empty the capacitor as soon as DTR is asserted.
+- **Delay.** The 100 nF discharges through 150 kΩ until the BSS138 lets go of EN. The simulation in ticket 02 gives 2.3 to 23.4 ms, with
+  the BSS138's threshold from 0.8 to 1.5 V, a 5 % capacitor and up to 1 ms between the two USB messages. The short end is before the
+  rework: U3 pushes 15 to 30 mA, and a weak BSS138 lets go early. The 1N4148 is needed: without it, the
+  P-MOSFET's body diode would empty the capacitor as soon as DTR is asserted.
 - **Margin.** The jig and esptool hold IO0 low for at least 50 ms after releasing RTS. After the rework, R7 and C5 on the compute
-  board add about 14 ms to the rise of EN. In the worst case EN is up after about 32 ms.
+  board add about 14 ms to the rise of EN. In the worst case EN passes 2.5 V after about 37 ms.
 - **Adapter unplugged or idle.** Both lines are at the same level, so both channels are off and the board runs normally.
 
 ### Connections
@@ -144,3 +146,6 @@ adapter when it is plugged in.
 - Bench supply or battery, up to 4.2 V: Jesus's choice.
 - 1 kΩ in series on the serial lines: limits current into whichever side is off, and is still fast enough for 460800 baud.
 - The electrical rules check is not part of `make check`: that would require KiCad on every machine that builds the jig.
+- R2 is 2 to 25 ms, changed from 5 to 15 ms on 2026-12-22, by Jesus: no part values meet 5 to 15 ms in every corner, because the BSS138's
+  threshold and U3's push spread the delay too much. R2 is there so that IO0 is low before the ESP32 starts, and N2 checks that directly. Not
+  taken: 5 to 15 ms with 91 kΩ, which only holds after the rework, and by 0.02 ms.
