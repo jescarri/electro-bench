@@ -340,11 +340,16 @@ also needs the auto-reset circuit on the FTDI adapter.
   while it runs and has no operation that stops it, so a refusal because of a scan names the scan and says it ends by itself (retryable),
   instead of naming an operation. The Bluetooth LE driver counts the scans, connections and device starts that run, and keeps the radio while any runs or a
   role is left: a scan that ended during a connection had freed it (found by the verifier, `TestAScanEndingDuringAConnectionKeepsTheRadio`).
+  Working out what it uses the radio for and claiming it is one step under the driver's `radio` lock: two starts ending together had left the
+  radio claimed with nothing running, or freed it while a connection started (found by the second verifier). Its test,
+  `TestStartsEndingTogetherKeepTheRadioRight`, calls the driver's bookkeeping directly, not through the HTTP API, because requests cannot time a
+  race between the driver's own goroutines.
 - The test firmware's `ble-connect` gives the connection its time limit too, not the library's 5 s: from the Pi, with the WiFi off, setting up
   a connection took up to 10 s (run `20261222T175333-a1ac1e76`: the board gave up at 5 s and the jig saw it connect 4 s later).
-- Evidence after the spec revision (2026-12-22, jig at `67fb368`, paused as above): `make check-pi` passes, N4 36.1 s. Soak at 25 %:
+- Evidence after the spec revision (2026-12-22, paused as above). On the jig at `1c68482` (the first radio commit): `make check-pi` passes,
+  N4 36.1 s; and the soak at 25 %:
   WiFi and MQTT run `20261222T172844-da9eab55` and Bluetooth LE run `20261222T174056-3bf892ec`, 197,629 lines (13.8 MB) each, none lost,
-  damaged or out of order, with 599 MQTT messages and 2,994 notifications meanwhile. Full runs `20261222T175811-c7b9edc2`, `…180145-43160c2e`,
+  damaged or out of order, with 599 MQTT messages and 2,994 notifications meanwhile. On the jig at `67fb368`, full runs `20261222T175811-c7b9edc2`, `…180145-43160c2e`,
   `…180520-35c3006f` passed in a row, each with both radio refusals and no retry.
 - **N3 is measured at a quarter of the line** (spec N3 as revised), in two runs, one with WiFi and MQTT and one with Bluetooth LE: `make soak`
   runs both with a rest of 60 s between them. The full run and the soak pause 3 s between steps (`PAUSE`), at Jesus's request: the Pi and the

@@ -47,6 +47,7 @@ type Driver struct {
 	ctx  context.Context
 
 	change  sync.Mutex // held while a role starts or stops; taken before mu
+	radio   sync.Mutex // held while the driver works out and claims what it uses the radio for; taken before mu
 	scanner sync.Mutex // one scan at a time
 
 	mu        sync.Mutex
@@ -426,42 +427,50 @@ const radioWhy = "the Pi's WiFi and Bluetooth share one radio"
 // role ("device"), as what says. The returned function ends that start, whether it worked or not; the radio stays
 // claimed while any start runs or a role is left, and is freed when nothing is.
 func (d *Driver) useRadio(what string) (done func(), err error) {
+	if d.opts.OwnRadio {
+		return func() {}, nil
+	}
+	d.radio.Lock()
+	defer d.radio.Unlock()
 	d.mu.Lock()
 	d.starting[what]++
 	d.mu.Unlock()
-	done = func() {
-		d.mu.Lock()
-		d.starting[what]--
-		d.mu.Unlock()
-		d.settleRadio()
-	}
 	if err := d.claimRadio(); err != nil {
 		d.mu.Lock()
 		d.starting[what]--
 		d.mu.Unlock()
 		return nil, err
 	}
-	return done, nil
+	return func() {
+		d.radio.Lock()
+		defer d.radio.Unlock()
+		d.mu.Lock()
+		d.starting[what]--
+		d.mu.Unlock()
+		_ = d.claimRadio()
+	}, nil
 }
 
-// settleRadio claims the radio for what Bluetooth LE still does, and frees it when that is nothing.
+// settleRadio claims the radio for what Bluetooth LE still does, and frees it when that is nothing. A role that ends
+// calls it after the role is gone.
 func (d *Driver) settleRadio() {
 	if d.opts.OwnRadio {
 		return
 	}
-	if use, _ := d.radioUse(); use == "" {
-		d.core.Unclaim("radio", "ble")
-		return
-	}
-	// The radio is held while anything runs, so this only updates what for; it cannot be refused.
+	d.radio.Lock()
+	defer d.radio.Unlock()
 	_ = d.claimRadio()
 }
 
+// claimRadio claims the radio for what Bluetooth LE does now, or frees it when that is nothing. Called with radio held,
+// so that what it reads and what it claims are the same. Only a new start can be refused: while anything runs, the
+// driver holds the radio already and a claim only updates what for.
 func (d *Driver) claimRadio() error {
-	if d.opts.OwnRadio {
+	use, free := d.radioUse()
+	if use == "" {
+		d.core.Unclaim("radio", "ble")
 		return nil
 	}
-	use, free := d.radioUse()
 	return d.core.Claim(core.Claim{Resource: "radio", Driver: "ble", Use: use, Free: free, Why: radioWhy})
 }
 
