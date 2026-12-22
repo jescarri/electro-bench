@@ -25,7 +25,7 @@ func testfwServer(services ...fakebluez.Service) fakebluez.Peripheral {
 		services = []fakebluez.Service{{UUID: "e1ec7b00-0000-4000-8000-000000000001", Characteristics: []*fakebluez.Char{
 			{UUID: "e1ec7b00-0000-4000-8000-000000000002", Flags: []string{"read"}, Value: []byte("counter 1")},
 			{UUID: "e1ec7b00-0000-4000-8000-000000000003", Flags: []string{"write", "write-without-response"}},
-			{UUID: "e1ec7b00-0000-4000-8000-000000000004", Flags: []string{"notify"}},
+			{UUID: "e1ec7b00-0000-4000-8000-000000000004", Flags: []string{"read", "notify"}, Value: []byte("n")},
 		}}}
 	}
 	return fakebluez.Peripheral{Address: peripheral, Name: "testfw", RSSI: -48, Services: services}
@@ -137,6 +137,70 @@ func TestTheJigConnectsAndUsesTheBoardsServices(t *testing.T) {
 	}
 	if c := find(t, j, "connected"); len(c) != 1 || c[0].Data["role"] != "client" {
 		t.Errorf("connection on the timeline: %+v", c)
+	}
+}
+
+// BlueZ changes a characteristic's Value after a read too, as it does for a notification; neither kind of read is a notification.
+func TestAReadIsNotANotification(t *testing.T) {
+	b := start(t, fakebluez.Options{})
+	b.bluez.Add(testfwServer())
+	j := b.Take()
+	j.Observe("ble.connect", `{"address":"24:0a:c4:00:00:02"}`, nil)
+	notify := "e1ec7b00-0000-4000-8000-000000000004"
+	j.Observe("ble.subscribe", `{"characteristic":"`+notify+`"}`, nil)
+	j.Observe("ble.read", `{"characteristic":"e1ec7b00-0000-4000-8000-000000000002"}`, nil)
+	j.Observe("ble.read", `{"characteristic":"`+notify+`"}`, nil)
+	var w struct {
+		Received     bool
+		Notification struct{ Value string }
+	}
+	j.Observe("ble.wait", `{"timeout_ms":300}`, &w)
+	if w.Received {
+		t.Errorf("a read came back as a notification: %+v", w)
+	}
+	b.bluez.Notify(peripheral, notify, []byte("sent"))
+	j.Observe("ble.wait", `{"timeout_ms":2000}`, &w)
+	if !w.Received || w.Notification.Value != "sent" {
+		t.Errorf("the notification after the reads: %+v", w)
+	}
+	// A read before subscribing leaves nothing behind: the same value notified afterwards is a notification.
+	unsubscribed := "e1ec7b00-0000-4000-8000-000000000004"
+	j.Observe("ble.unsubscribe", `{"characteristic":"`+unsubscribed+`"}`, nil)
+	var read struct{ Value string }
+	j.Observe("ble.read", `{"characteristic":"`+unsubscribed+`"}`, &read)
+	j.Observe("ble.subscribe", `{"characteristic":"`+unsubscribed+`"}`, nil)
+	b.bluez.Notify(peripheral, unsubscribed, []byte(read.Value))
+	j.Observe("ble.wait", `{"timeout_ms":2000}`, &w)
+	if !w.Received || w.Notification.Value != read.Value {
+		t.Errorf("a notification with the value of an earlier read: %+v", w)
+	}
+	if got := find(t, j, "notification"); len(got) != 2 {
+		t.Errorf("notifications on the timeline: %+v", got)
+	}
+	var st struct{ Notifications int }
+	j.Observe("ble.client-status", "", &st)
+	if st.Notifications != 2 {
+		t.Errorf("client-status counts %d notifications", st.Notifications)
+	}
+}
+
+// A board may notify as soon as the jig subscribes, before BlueZ answers the subscription.
+func TestANotificationRightAtTheSubscription(t *testing.T) {
+	b := start(t, fakebluez.Options{})
+	server := testfwServer()
+	notify := "e1ec7b00-0000-4000-8000-000000000004"
+	server.Services[0].Characteristics[2].OnSubscribe = []byte("hello")
+	b.bluez.Add(server)
+	j := b.Take()
+	j.Observe("ble.connect", `{"address":"24:0a:c4:00:00:02"}`, nil)
+	j.Observe("ble.subscribe", `{"characteristic":"`+notify+`"}`, nil)
+	var w struct {
+		Received     bool
+		Notification struct{ Value string }
+	}
+	j.Observe("ble.wait", `{"timeout_ms":2000}`, &w)
+	if !w.Received || w.Notification.Value != "hello" {
+		t.Errorf("the first notification: %+v", w)
 	}
 }
 

@@ -135,6 +135,8 @@ type Char struct {
 	Flags   []string
 	Value   []byte
 	Written [][]byte
+	// OnSubscribe, if set, is notified as soon as the jig subscribes, before StartNotify returns, as a board may.
+	OnSubscribe []byte
 
 	notifying bool
 	path      dbus.ObjectPath
@@ -731,8 +733,11 @@ func (r remoteChar) ReadValue(map[string]dbus.Variant) ([]byte, *dbus.Error) {
 		return nil, dbus.NewError("org.bluez.Error.NotPermitted", []any{"Read not permitted"})
 	}
 	r.b.mu.Lock()
-	defer r.b.mu.Unlock()
-	return slices.Clone(r.c.Value), nil
+	v := slices.Clone(r.c.Value)
+	r.b.mu.Unlock()
+	// As BlueZ does: the value read is stored in the Value property, which changes before the reply is sent.
+	r.b.set(r.c.path, iChar, "Value", v)
+	return v, nil
 }
 
 func (r remoteChar) WriteValue(v []byte, opts map[string]dbus.Variant) *dbus.Error {
@@ -765,6 +770,9 @@ func (r remoteChar) StartNotify() *dbus.Error {
 	r.c.notifying = true
 	r.b.mu.Unlock()
 	r.b.set(r.c.path, iChar, "Notifying", true)
+	if r.c.OnSubscribe != nil {
+		r.b.set(r.c.path, iChar, "Value", r.c.OnSubscribe)
+	}
 	return nil
 }
 

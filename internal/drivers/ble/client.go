@@ -1,6 +1,7 @@
 package ble
 
 import (
+	"bytes"
 	"context"
 	"regexp"
 	"slices"
@@ -26,7 +27,29 @@ type client struct {
 	notes      []note
 	cursor     int           // where ble.wait starts by default
 	wake       chan struct{} // closed when a notification arrives
+
+	// BlueZ reports a read's value as a change of the characteristic's Value, as it does a notification, and sends that change
+	// before the read's reply. Only reads of subscribed characteristics matter: other changes are dropped anyway. While such a
+	// read runs, changes of its characteristic wait in early, with their arrival time. When it ends, the one change that equals
+	// the value read is dropped as the read's own; the rest are notifications once no read of that characteristic runs. If the
+	// read's change has not come yet, it is expected for a while in echoes, one for each read.
+	reading map[dbus.ObjectPath]int
+	early   map[dbus.ObjectPath][]arrived
+	echoes  map[dbus.ObjectPath][]echo
 }
+
+type arrived struct {
+	value []byte
+	at    core.Time
+}
+
+type echo struct {
+	value []byte
+	until time.Time
+}
+
+// readEchoWait is how long the change a read causes is expected after its reply.
+const readEchoWait = 2 * time.Second
 
 type note struct {
 	Seq            int       `json:"seq" jsonschema:"number of the notification in this connection, from 0"`
@@ -56,14 +79,81 @@ func (d *Driver) notified(path dbus.ObjectPath, v []byte) {
 	if c == nil || !strings.HasPrefix(string(path), string(c.path)+"/") {
 		return
 	}
+	var events []map[string]any
 	c.mu.Lock()
-	uuid := c.chars[path]
-	n := note{Seq: len(c.notes), Characteristic: uuid, At: d.core.Now(), Value: valueOf(v)}
+	uuid, known := c.chars[path]
+	switch {
+	case !known || !slices.Contains(c.subscribed, uuid):
+		// A read, or a characteristic the jig did not subscribe to: no notification.
+	case c.reading[path] > 0:
+		c.early[path] = append(c.early[path], arrived{slices.Clone(v), d.core.Now()})
+	case c.expects(path, v):
+	default:
+		events = append(events, d.notify(c, uuid, v, d.core.Now()))
+	}
+	c.mu.Unlock()
+	d.events(events)
+}
+
+// readStart notes a read of path, if the characteristic is subscribed, and reports whether it did. Called with c.mu held.
+func (c *client) readStart(path dbus.ObjectPath) bool {
+	if !slices.Contains(c.subscribed, c.chars[path]) {
+		return false
+	}
+	c.reading[path]++
+	return true
+}
+
+// readDone ends a read of path noted by readStart, that returned v if ok: the read's own change is dropped, and once no read
+// of path runs, the other changes that came meanwhile are notifications. Called with c.mu held; returns the events to send.
+func (d *Driver) readDone(c *client, path dbus.ObjectPath, v []byte, ok bool) []map[string]any {
+	c.reading[path]--
+	held := c.early[path]
+	if ok {
+		if i := slices.IndexFunc(held, func(a arrived) bool { return bytes.Equal(a.value, v) }); i >= 0 {
+			held = slices.Delete(held, i, i+1)
+		} else {
+			c.echoes[path] = append(c.echoes[path], echo{slices.Clone(v), time.Now().Add(readEchoWait)})
+		}
+	}
+	if c.reading[path] > 0 {
+		c.early[path] = held
+		return nil
+	}
+	delete(c.early, path)
+	var events []map[string]any
+	for _, a := range held {
+		events = append(events, d.notify(c, c.chars[path], a.value, a.at))
+	}
+	return events
+}
+
+// expects reports whether v is the change a finished read of path still waits for, and if so, forgets it. Called with c.mu held.
+func (c *client) expects(path dbus.ObjectPath, v []byte) bool {
+	now := time.Now()
+	list := slices.DeleteFunc(c.echoes[path], func(e echo) bool { return now.After(e.until) })
+	i := slices.IndexFunc(list, func(e echo) bool { return bytes.Equal(e.value, v) })
+	if i >= 0 {
+		list = slices.Delete(list, i, i+1)
+	}
+	c.echoes[path] = list
+	return i >= 0
+}
+
+// notify records a notification that arrived at at, and returns its timeline event. Called with c.mu held.
+func (d *Driver) notify(c *client, uuid string, v []byte, at core.Time) map[string]any {
+	n := note{Seq: len(c.notes), Characteristic: uuid, At: at, Value: valueOf(v)}
 	c.notes = append(c.notes, n)
 	close(c.wake)
 	c.wake = make(chan struct{})
-	c.mu.Unlock()
-	d.event("notification", shown(v, map[string]any{"device": address(c.path), "characteristic": uuid, "seq": n.Seq}))
+	return shown(v, map[string]any{"device": address(c.path), "characteristic": uuid, "seq": n.Seq})
+}
+
+// events puts notifications on the timeline, outside the client's lock.
+func (d *Driver) events(list []map[string]any) {
+	for _, e := range list {
+		d.event("notification", e)
+	}
 }
 
 // stopClient disconnects the client role, if it is connected. Called with change held.
@@ -296,7 +386,8 @@ func (d *Driver) connect(ctx context.Context, _ *core.Call, in connectIn) (servi
 	if _, ok := objs[path]; !ok {
 		return servicesOut{}, core.Fail("ble_not_found", "No device %s advertised within %d ms.", strings.ToUpper(in.Address), in.TimeoutMS)
 	}
-	c := &client{path: path, chars: map[dbus.ObjectPath]string{}, wake: make(chan struct{})}
+	c := &client{path: path, chars: map[dbus.ObjectPath]string{}, wake: make(chan struct{}),
+		reading: map[dbus.ObjectPath]int{}, early: map[dbus.ObjectPath][]arrived{}, echoes: map[dbus.ObjectPath][]echo{}}
 	d.mu.Lock()
 	d.client = c
 	d.mu.Unlock()
@@ -452,7 +543,17 @@ func (d *Driver) read(_ context.Context, _ *core.Call, in charIn) (readOut, erro
 		return readOut{}, err
 	}
 	var v []byte
-	if err := call(conn, path, iChar+".ReadValue", map[string]dbus.Variant{}).Store(&v); err != nil {
+	c.mu.Lock()
+	tracked := c.readStart(path)
+	c.mu.Unlock()
+	err = call(conn, path, iChar+".ReadValue", map[string]dbus.Variant{}).Store(&v)
+	if tracked {
+		c.mu.Lock()
+		events := d.readDone(c, path, v, err == nil)
+		c.mu.Unlock()
+		d.events(events)
+	}
+	if err != nil {
 		return readOut{}, d.remoteError(err, c)
 	}
 	return readOut{u, valueOf(v)}, nil
@@ -508,16 +609,26 @@ func (d *Driver) subscribe(_ context.Context, _ *core.Call, in charIn) (subscrib
 	if err != nil {
 		return subscribeOut{}, err
 	}
-	if err := call(conn, path, iChar+".StartNotify").Err; err != nil {
-		return subscribeOut{}, d.remoteError(err, c)
-	}
+	// Subscribed and the wait's start are set first: the board may notify as soon as BlueZ has subscribed, before the reply.
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !slices.Contains(c.subscribed, u) {
+	had, cursor := slices.Contains(c.subscribed, u), c.cursor
+	if !had {
 		c.subscribed = append(c.subscribed, u)
+		delete(c.echoes, path)
 	}
 	c.cursor = len(c.notes)
-	return subscribeOut{u, c.cursor}, nil
+	next := c.cursor
+	c.mu.Unlock()
+	if err := call(conn, path, iChar+".StartNotify").Err; err != nil {
+		c.mu.Lock()
+		if !had {
+			c.subscribed = slices.DeleteFunc(c.subscribed, func(s string) bool { return s == u })
+		}
+		c.cursor = cursor
+		c.mu.Unlock()
+		return subscribeOut{}, d.remoteError(err, c)
+	}
+	return subscribeOut{u, next}, nil
 }
 
 func (d *Driver) unsubscribe(_ context.Context, _ *core.Call, in charIn) (subscribeOut, error) {

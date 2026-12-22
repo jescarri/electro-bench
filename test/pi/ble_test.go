@@ -3,7 +3,9 @@
 package pi
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -177,6 +179,27 @@ const testfwService = "e1ec7b00-0000-4000-8000-000000000001"
 
 func testfwChar(n string) string { return "e1ec7b00-0000-4000-8000-0000000000" + n }
 
+// bleConnect connects as the skill tells agents to: a retryable jig error is tried once more. On the Pi 4 a connection sometimes
+// ends with le-connection-abort-by-local (plan, Deviations); each retry is logged, so that it stays visible.
+func bleConnect(t *testing.T, j *jigtest.Jig, addr string, into any) {
+	t.Helper()
+	input := fmt.Sprintf(`{"address":%q}`, addr)
+	r := j.Op("ble.connect", input)
+	if !r.OK && r.Status == http.StatusServiceUnavailable && r.Error.Code == "ble_connect_failed" {
+		t.Logf("retrying ble.connect after %s: %s", r.Error.Code, r.Error.Reason)
+		time.Sleep(2 * time.Second)
+		r = j.Op("ble.connect", input)
+	}
+	if !r.OK {
+		t.Fatalf("ble.connect %s: %d %s", input, r.Status, r.Body)
+	}
+	if into != nil {
+		if err := json.Unmarshal(r.Observed, into); err != nil {
+			t.Fatalf("ble.connect: %v in %s", err, r.Body)
+		}
+	}
+}
+
 func TestTheJigUsesTheBoardAsABluetoothClient(t *testing.T) {
 	j := connect(t).Take()
 	t.Cleanup(func() { j.Op("hold.release", "") })
@@ -214,7 +237,7 @@ func TestTheJigUsesTheBoardAsABluetoothClient(t *testing.T) {
 			}
 		}
 	}
-	j.Observe("ble.connect", fmt.Sprintf(`{"address":%q}`, addr), &s)
+	bleConnect(t, j, addr, &s)
 	var flags []string
 	for _, sv := range s.Services {
 		if sv.UUID == testfwService {
@@ -240,13 +263,19 @@ func TestTheJigUsesTheBoardAsABluetoothClient(t *testing.T) {
 		t.Error("the board did not get both writes")
 	}
 	j.Observe("ble.subscribe", fmt.Sprintf(`{"characteristic":%q}`, testfwChar("04")), nil)
-	ask(t, j, "ble-notify 0a0b", `ble server notified 1`, 5*time.Second)
 	var n struct {
 		Received     bool
 		Notification struct {
 			ValueHex string `json:"value_hex"`
 		}
 	}
+	// BlueZ reports a read's value as a change too; reads, of a subscribed characteristic or another, are no notifications.
+	j.Observe("ble.read", fmt.Sprintf(`{"characteristic":%q}`, testfwChar("02")), nil)
+	j.Observe("ble.read", fmt.Sprintf(`{"characteristic":%q}`, testfwChar("04")), nil)
+	if j.Observe("ble.wait", `{"timeout_ms":1500}`, &n); n.Received {
+		t.Errorf("a read came back as a notification: %+v", n)
+	}
+	ask(t, j, "ble-notify 0a0b", `ble server notified 1`, 5*time.Second)
 	j.Observe("ble.wait", `{"timeout_ms":5000}`, &n)
 	if !n.Received || n.Notification.ValueHex != "0a0b" {
 		t.Errorf("the notification: %+v", n)
@@ -260,7 +289,7 @@ func TestTheJigUsesTheBoardAsABluetoothClient(t *testing.T) {
 	}
 
 	// Both roles at once: the jig is a device for the board, and the board's client.
-	j.Observe("ble.connect", fmt.Sprintf(`{"address":%q}`, addr), nil)
+	bleConnect(t, j, addr, nil)
 	j.Observe("ble.device-start", jigProfile, nil)
 	ask(t, j, "ble-connect jig-test 15000", `ble connected`, 20*time.Second)
 	ask(t, j, "ble-read 180d 2a37", `ble read 2a37 hex 0048`, 5*time.Second)
@@ -276,7 +305,7 @@ func TestTheJigUsesTheBoardAsABluetoothClient(t *testing.T) {
 	// Other firmware with other services: the jig sees the new ones, not what BlueZ remembers.
 	flashed(t, j, startFlash(t, j, upload(t, j), ""))
 	ask(t, j, "ble-serve b", `ble serving b`, 10*time.Second)
-	j.Observe("ble.connect", fmt.Sprintf(`{"address":%q}`, addr), &s)
+	bleConnect(t, j, addr, &s)
 	if len(s.Services) == 0 || s.Services[len(s.Services)-1].UUID != "e1ec7b00-0000-4000-8000-0000000000b1" {
 		t.Errorf("after new firmware: %+v", s)
 	}
