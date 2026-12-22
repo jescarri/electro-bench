@@ -144,7 +144,7 @@ Flash first. The port-opening test waits until the board stops printing, and nev
   Jesus has two FT232R adapters and wants either to work. With one plugged in, the jig takes it. With both, it answers `several_boards`, lists
   their USB ports, and asks to unplug one. To fix the choice to one adapter, add `serial`. The cost: the jig takes any FT232R (`0403:6001`) for the compute board.
   No Go code changes (N6).
-- Ticket 02: the EN channel's discharge resistor is 150 kΩ, not 100 kΩ. No value met R2's original 5 to 15 ms in every corner: 100 kΩ gave 1.1 to
+- Ticket 02: the EN channel's discharge resistor is 150 kΩ, not 100 kΩ. No value met R2's original 5 to 15 ms in every corner: 100 kΩ gives 0.9 to
   16.3 ms. Jesus changed R2 to 1 to 25 ms on 2026-12-22 (`spec.md`). All other part values are as in the spec.
 - Ticket 02: the MOSFET and diode models are fitted to the makers' datasheets, with the sources in `models.lib`, not the makers' SPICE files. U3's push is a
   current source of 15 or 30 mA, because TI gives no short-circuit current. The adapter's lines are taken as 3.3 V, as read in ticket 01.
