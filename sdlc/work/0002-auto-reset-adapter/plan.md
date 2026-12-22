@@ -13,7 +13,9 @@ an agent cannot do.
 - `hardware/auto-reset/sim/`: ngspice circuit, part models, and `run.sh`, which exits non-zero if a limit is missed  (ticket 02)
 - `Makefile`: `hardware/auto-reset/**/*.sh` added to `OURS`, so `make check` runs shellcheck on them. `make check` does not run KiCad or
   ngspice  (ticket 02)
-- `hardware/auto-reset/auto-reset.kicad_pro`, `auto-reset.kicad_sch`, `check.sh`: the schematic and its check  (ticket 03)
+- `hardware/auto-reset/auto-reset.kicad_pro`, `auto-reset.kicad_sch`, `auto-reset.pdf`: the schematic; `auto-reset.kicad_sym` and `sym-lib-table`: its
+  connector symbols  (ticket 03)
+- `hardware/auto-reset/check.sh`, `compare.py`: the schematic check. `sim/run.sh --circuit` prints the circuit it compares with  (ticket 03)
 - `hardware/auto-reset/README.md`: parts list, wiring, build notes, U3 rework  (ticket 03, then corrected in 04 to 06)
 - `.gitignore`: KiCad's local files: `*.kicad_prl`, `*-backups/`, `fp-info-cache`, `*.lck`  (ticket 03)
 - `hardware/auto-reset/bench/`: benchctl plan for the add-on alone, and its captures  (ticket 04)
@@ -149,3 +151,5 @@ Flash first. The port-opening test waits until the board stops printing, and nev
 - Ticket 02: the MOSFET and diode models are fitted to the makers' datasheets, with the sources in `models.lib`, not the makers' SPICE files. U3's push is a
   current source of 15 or 30 mA, because TI gives no short-circuit current. The adapter's lines are taken as 3.3 V, as read in ticket 01.
 - Ticket 02: N2 now counts from EN passing 0.6 V, not from "before EN starts to rise". Jesus changed it on 2026-12-22 (`spec.md`).
+- Ticket 03: the check needs more files than planned: `compare.py`, because the netlist is XML, a symbol library for the connectors, so that they carry the real pin
+  names, and `run.sh --circuit`, so that the part values are written down once. The add-on's connectors are P1 to P4, because J2, J3 and J6 are the compute board's.

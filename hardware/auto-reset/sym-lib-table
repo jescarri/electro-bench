@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "auto-reset") (type "KiCad") (uri "${KIPRJMOD}/auto-reset.kicad_sym") (options "") (descr "Connectors of the auto-reset add-on"))
+)
