@@ -43,17 +43,22 @@ direction can damage a board. After a change:
 - `gpio`: named lines wired to the board, see below.
 
 Swapping one known board for another needs no edit: the jig finds whichever is plugged in. Two known boards plugged in at once is a jig
-error that names both. Two boards with the same USB identity cannot both be in the file, because the jig could not tell which is
-plugged in: comment one out.
+error that names both.
+
+**Two boards with the same USB identity look the same to the jig**, such as two with serial number `0001`. Give each a `path`, and always
+plug it into that USB port. Without paths only one of them can be in the file, and the jig takes the other for it: `jig board status`
+names the wrong board, and the wrong GPIO lines are driven. So before you plug in the other one, edit the file and restart `jigd`.
 
 ## A board that resets when the port opens
 
 Linux raises DTR and RTS for about 1 ms each time a serial port opens, and the jig releases both at once. Some ESP32 boards reset or
 hang on that, so that every restart of `jigd` disturbs them. Check a new board, with the test firmware on it:
 
-    deploy/check-pi.sh <user@pi> -test.run "'TestOpeningThePort|TestRestartingTheService|TestOutputWhile'"
+    deploy/check-pi.sh <user@pi> -test.run "'TestOpeningThePort|TestRestartingTheService|TestOutputWhile|TestEveryReset'"
 
-If one fails, solder a capacitor between EN and GND: Espressif recommends 1 to 10 µF, and 1 µF cured the second D1 Mini ESP32.
+If one of the first three fails, solder a 1 µF capacitor between EN and GND: it cured the second D1 Mini ESP32. Espressif allows up to
+10 µF, but the jig holds IO0 low for only 50 ms after a reset, and a larger capacitor can make EN rise later than that: the board then no
+longer enters its bootloader. `TestEveryReset` shows that. Run all four again afterwards.
 
 ## Wire the GPIO lines
 
