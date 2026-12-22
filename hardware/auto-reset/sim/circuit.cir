@@ -1,0 +1,29 @@
+* Auto-reset add-on between the adapter and the compute board, from sdlc/work/0002-auto-reset-adapter/spec.md.
+* run.sh puts the corner's .param lines, the part choice and the analysis around this file.
+
+* The adapter: 3.3 V lines behind an output resistance. vdtr and vrts are the pin levels (low = asserted).
+Rdtr vdtr dtr {radp}
+Rrts vrts rts {radp}
+
+* EN channel: P-MOSFET source DTR, gate RTS; the 100 nF keeps EN low after RTS is released.
+Xpen pen rts dtr si2301
+Rchg pen a {rchg}
+* DELAY_DIODE
+Rdis gen 0 {rdis*rtol}
+* DELAY_CAP
+Xnen en gen 0 BSS138
+
+* IO0 channel: P-MOSFET source RTS, gate DTR.
+Xpio gio dtr rts si2301
+Rgio gio 0 100k
+Xnio io0 gio 0 BSS138
+
+* Compute board: R7 and C5 on EN, U3 (TPS3839) at V_BAT, and the ESP32's internal pull-up on IO0. Values from compute-board.kicad_sch.
+Vcc vcc 0 3.3
+Vbat vbat 0 {vbat}
+R7 vcc en 10k
+C5 en 0 {1u*c5tol}
+Rio vcc io0 45k
+Cio io0 0 20p
+* U3's output pushes up with iu3 until it is close to V_BAT. TI does not specify the current, only 2 mA with 0.4 V lost.
+* BOARD_U3

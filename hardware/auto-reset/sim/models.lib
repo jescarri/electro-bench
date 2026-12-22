@@ -1,0 +1,43 @@
+* Part models for the auto-reset add-on. Level 1 parameters fitted here to the makers' datasheets, not makers' own SPICE files.
+* The limits a datasheet guarantees decide the corners; the capacitances are typical.
+
+* BSS138, onsemi BSS138/D rev. 7, https://www.onsemi.com/pdf/datasheet/bss138-d.pdf
+*   VGS(th) 0.8 / 1.3 / 1.5 V at ID = 1 mA. RDS(on) 0.7 typ, 3.5 max at VGS 10 V; 1.0 typ, 6.0 max at 4.5 V. Ciss 27p, Crss 6p.
+*   RDS(on) = 1/(KP*(VGS-VTO)) + RD, solved at 4.5 V and 10 V. VTO = VGS(th) - sqrt(2*1mA/KP).
+*   bss138_lo: threshold 0.8 V, typical resistance (strongest part). bss138_hi: threshold 1.5 V, maximum resistance (weakest part).
+.subckt bss138_lo d g s
+M1 d g s s mlo L=1u W=1u
+Cgs g s 21p
+Cgd g d 6p
+Cds d s 7p
+.model mlo NMOS(LEVEL=1 VTO=0.739 KP=0.539 RD=0.2 IS=1e-14)
+.ends
+.subckt bss138_hi d g s
+M1 d g s s mhi L=1u W=1u
+Cgs g s 21p
+Cgd g d 6p
+Cds d s 7p
+.model mhi NMOS(LEVEL=1 VTO=1.348 KP=0.0863 RD=2.1 IS=1e-14)
+.ends
+
+* SI2301 (A1SHB), Vishay Si2301DS datasheet S-58543 rev. D, https://docs.rs-online.com/c46d/0900766b8001d684.pdf
+*   VGS(th) -0.45 V min at 250 uA, no maximum given. RDS(on) 0.105 typ at -4.5 V, 0.145 typ at -2.5 V. gfs 6.5 S at 2.8 A.
+*   Ciss 415p, Coss 223p, Crss 87p. The body diode is IS/N of the MOSFET: 0.8 V typ at 1.6 A.
+.subckt si2301 d g s
+M1 d g s s mp L=1u W=1u
+Cgs g s 328p
+Cgd g d 87p
+Cds d s 136p
+.model mp PMOS(LEVEL=1 VTO=-0.8 KP=7.5 RD=0.07 IS=6e-14)
+.ends
+
+* 1N4148, onsemi 1N914/D rev. 6, https://www.onsemi.com/pdf/datasheet/1n914-d.pdf
+*   VF 0.62 to 0.72 V at 5 mA (4448 row; the 4148 row only gives 1 V max at 10 mA). This model gives 0.66 V. CT 4p max.
+.model d1n4148 D(IS=2.52n N=1.752 RS=0.57 CJO=4p TT=5n BV=100)
+
+* 1N5819HW for the U3 rework, from the figures in plan.md: 10 uA typical leakage at 4 V, 25 C.
+.model d1n5819 D(IS=10u N=1.05 RS=0.1 CJO=100p)
+
+* ESD diode of an input pin, for current into an unpowered side (N4). VF is not specified by either maker; 0.5 V at 3 mA is on
+* the low side, which makes the current larger.
+.model desd D(IS=12p N=1 RS=1)
