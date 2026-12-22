@@ -189,6 +189,7 @@ through=$(curl -sS --max-time 15 --proxy "http://$host:8081" -K - "http://$addre
 	jig_error "the web proxy did not answer"
 grep -q "\"value\":\"$value\"" <<<"$through" || board_error "through the proxy, /api/setting answered $through"
 op wifi off >/dev/null
+sleep 2 # the board handles the jig leaving before its access point stops
 ask ap-stop 'ap stopped' >/dev/null
 
 # --- Bluetooth LE, both roles --------------------------------------------------------------------------------------------
