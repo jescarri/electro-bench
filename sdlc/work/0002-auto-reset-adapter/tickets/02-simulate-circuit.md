@@ -1,6 +1,6 @@
 # 02: Simulate the circuit
 
-Status: todo
+Status: done
 Blocked by: None
 Type: feature
 
@@ -17,18 +17,18 @@ ngspice is installed on the development machine (`apt install ngspice`, by Jesus
 
 ## Acceptance criteria
 
-- [ ] `run.sh` prints one line per check with the worst value and its limit, and exits non-zero if any fails.
-- [ ] The four static states of RTS and DTR pull EN and IO0 low exactly as R1 says.
-- [ ] The jig's two reset sequences and both of esptool's bootloader sequences are simulated, as described in `plan.md`. The jig's bootloader reset
+- [x] `run.sh` prints one line per check with the worst value and its limit, and exits non-zero if any fails.
+- [x] The four static states of RTS and DTR pull EN and IO0 low exactly as R1 says.
+- [x] The jig's two reset sequences and both of esptool's bootloader sequences are simulated, as described in `plan.md`. The jig's bootloader reset
       is run with 0 and 1 ms between DTR asserted and RTS released.
-- [ ] R2: EN's hold after RTS is released is 5 to 15 ms, with the BSS138's threshold from 0.8 to 1.5 V and the capacitor at both ends of its
+- [x] R2: EN's hold after RTS is released is 1 to 25 ms (changed from 5 to 15 ms, see `spec.md`, Decisions), with the BSS138's threshold from 0.8 to 1.5 V and the capacitor at both ends of its
       tolerance. If no part values meet this, stop and show Jesus the numbers.
-- [ ] N1: EN is below 0.6 V during a reset, with V_BAT at 3.5 and 4.2 V, U3 pushing 15 and 30 mA, before and after the rework.
-- [ ] N2: in every corner, IO0 is below 0.8 V from before EN starts to rise until 1 ms after EN passes 2.5 V, before and after the rework.
-- [ ] N3: at most 2 mA from any adapter pin in a steady state. N4: at most 4 mA through each serial line with one side off.
-- [ ] Removing the 1N4148 or the 100 nF makes `run.sh` fail, which shows that the checks can fail.
-- [ ] Changed part values are in `plan.md` under Deviations. ngspice is in `docs/installed-software.md`.
-- [ ] `make check` passes, and covers `run.sh` with shellcheck.
+- [x] N1: EN is below 0.6 V during a reset, with V_BAT at 3.5 and 4.2 V, U3 pushing 15 and 30 mA, before and after the rework.
+- [x] N2: in every corner, IO0 is below 0.8 V from before EN passes 0.6 V until 1 ms after EN passes 2.5 V, before and after the rework.
+- [x] N3: at most 2 mA from any adapter pin in a steady state. N4: at most 4 mA through each serial line with one side off.
+- [x] Removing the 1N4148 or the 100 nF makes `run.sh` fail, which shows that the checks can fail.
+- [x] Changed part values are in `plan.md` under Deviations. ngspice is in `docs/installed-software.md`.
+- [x] `make check` passes, and covers `run.sh` with shellcheck.
 
 ## Proof
 

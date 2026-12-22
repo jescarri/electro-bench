@@ -5,7 +5,7 @@ PI      ?= jescarri@192.168.2.97
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 SCRIPTS := $(wildcard sdlc/bin/*) sdlc/hooks/plan-gate $(wildcard sdlc/evals/*/check)
-OURS    := $(wildcard deploy/*.sh) test/browser/check.sh $(wildcard test/fullrun/*.sh)
+OURS    := $(wildcard deploy/*.sh) test/browser/check.sh $(wildcard test/fullrun/*.sh) $(shell find hardware/auto-reset -name '*.sh')
 
 check: check-scripts lint test
 

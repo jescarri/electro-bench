@@ -13,6 +13,7 @@ Everything this project installed on the development machine and the Pi, and how
 | Arduino core for ESP32 | 4.0.0 | espressif.github.io board index | As above | `~/.arduino15/packages/esp32/` (9 GB) | `arduino-cli core uninstall esp32:esp32` |
 
 | mosquitto | 2.0.22-5build1 | Ubuntu, `apt-get install --no-install-recommends`, with `policy-rc.d` so that its service never started | The MQTT driver's tests run the real broker (ticket 10) | the package, user `mosquitto`; `mosquitto.service` disabled and masked | `sudo systemctl unmask mosquitto`, `sudo apt-get purge mosquitto` |
+| ngspice | 42+ds-3build1 | Ubuntu, `apt install ngspice` | Simulates the auto-reset add-on, `hardware/auto-reset/sim/run.sh` (`0002-auto-reset-adapter`, ticket 02) | the package | `sudo apt-get remove ngspice` |
 | Playwright | 1.66.1 | npm, pinned in `test/browser/package.json` | Headless Chromium through the web proxy (ticket 09, `make check-browser`) | `test/browser/node_modules/` | delete it |
 | Test firmware libraries | `links2004/WebSockets` 2.6.1, `knolleary/PubSubClient` 2.8 | PlatformIO, pinned in `firmware/testfw/platformio.ini` | WebSocket page (ticket 09) and MQTT client (ticket 10) of the test firmware | `firmware/testfw/.pio/libdeps/` | delete it |
 | Chrome Headless Shell | 161.0.8219.4 (Playwright build 1260) | `npx playwright install chromium` | As above | `~/.cache/ms-playwright/` (also Playwright's full Chromium and ffmpeg, which it downloads with it) | delete it |
