@@ -22,10 +22,9 @@ END {
 	print "N1", worst, name
 	if (held > 0.6) { print "R2-min", 0, name ",EN-not-low"; print "N2", 9, name ",EN-not-low"; exit }
 	# The hold ends when EN passes 0.6 V, the highest level the ESP32 still takes as reset. It is 0 when EN is up before RTS is released.
-	# EN starts to rise at 50 mV over the level it was held at.
+	# N2's window starts there too, and ends 1 ms after EN passes 2.5 V.
 	for (i = 1; i <= n; i++) {
 		if (t[i] <= 100) continue
-		if (!start && en_[i] > held + 0.05) start = t[i]
 		if (!off && en_[i] > 0.6) off = cross(i, 0.6)
 		if (!up && en_[i] > 2.5) up = cross(i, 2.5)
 	}
@@ -35,7 +34,7 @@ END {
 	print "R2-max", hold, name
 	if (a == "jig-firmware") exit
 	low = 0
-	for (i = 1; i <= n; i++) if (t[i] >= start - 0.05 && t[i] <= up + 1 && io_[i] > low) low = io_[i]
+	for (i = 1; i <= n; i++) if (t[i] >= off - 0.05 && t[i] <= up + 1 && io_[i] > low) low = io_[i]
 	print "N2", low, name
 }
 function cross(i, v) { return t[i-1] + (t[i] - t[i-1]) * (v - en_[i-1]) / (en_[i] - en_[i-1]) }

@@ -90,8 +90,8 @@ Flash first. The port-opening test waits until the board stops printing, and nev
 
 ## Risks
 
-- **The EN delay misses R2's 2 to 25 ms**: the simulation gives 2.0 to 23.4 ms, so the short end has nothing to spare. That is with the weakest
-  BSS138, U3 at 30 mA, 1 ms between the two USB messages (not measured) and exactly 3.3 V on RTS and DTR. A longer gap or 3.2 V misses it. Noticed on
+- **The EN delay misses R2's 1 to 25 ms**: the simulation gives 2.0 to 23.4 ms. The short end is with the weakest BSS138, U3 at 30 mA, 1 ms between
+  the two USB messages (not measured) and 3.3 V on RTS and DTR. It is 1.0 ms with a 2 ms gap or with 3.1 V, and 0.5 ms with 3.0 V. Noticed on
   the scope (04, 05), and by measuring RTS and DTR to 0.01 V in ticket 04.
 - **U3 pushes harder than the estimated 15 mA**: EN stays above 0.6 V. Noticed on the scope in ticket 05. Mitigation: the simulation goes up
   to 30 mA, and the dummy load draws about 15 mA before the real board is connected.
@@ -145,8 +145,7 @@ Flash first. The port-opening test waits until the board stops printing, and nev
   their USB ports, and asks to unplug one. To fix the choice to one adapter, add `serial`. The cost: the jig takes any FT232R (`0403:6001`) for the compute board.
   No Go code changes (N6).
 - Ticket 02: the EN channel's discharge resistor is 150 kΩ, not 100 kΩ. No value met R2's original 5 to 15 ms in every corner: 100 kΩ gave 1.1 to
-  16.3 ms. Jesus changed R2 to 2 to 25 ms on 2026-12-22 (`spec.md`). All other part values are as in the spec.
+  16.3 ms. Jesus changed R2 to 1 to 25 ms on 2026-12-22 (`spec.md`). All other part values are as in the spec.
 - Ticket 02: the MOSFET and diode models are fitted to the makers' datasheets, with the sources in `models.lib`, not the makers' SPICE files. U3's push is a
   current source of 15 or 30 mA, because TI gives no short-circuit current. The adapter's lines are taken as 3.3 V, as read in ticket 01.
-- Ticket 02, open: N2 fails as worded. With 1 ms between the USB messages, before the rework, EN creeps up by about 50 mV before IO0 is low. It is
-  still below 0.6 V then, and passes 0.6 V 2 ms or more after RTS is released. Counted from 0.6 V, N2 passes with 0.01 V. Rewording N2 is a spec change for Jesus to decide.
+- Ticket 02: N2 now counts from EN passing 0.6 V, not from "before EN starts to rise". Jesus changed it on 2026-12-22 (`spec.md`).

@@ -5,10 +5,10 @@ BEGIN {
 	check("R1-en-high", ">", 2.475, "V", "EN in the other three states")
 	check("R1-io0-low", "<", 0.8, "V", "IO0 with DTR alone asserted")
 	check("R1-io0-high", ">", 2.475, "V", "IO0 in the other three states")
-	check("R2-min", ">=", 2, "ms", "shortest hold of EN after RTS is released")
+	check("R2-min", ">=", 1, "ms", "shortest hold of EN after RTS is released")
 	check("R2-max", "<=", 25, "ms", "longest hold of EN after RTS is released")
 	check("N1", "<", 0.6, "V", "EN during a reset")
-	check("N2", "<", 0.8, "V", "IO0 from EN's rise to 1 ms after EN passes 2.5 V")
+	check("N2", "<", 0.8, "V", "IO0 from EN passing 0.6 V to 1 ms after EN passes 2.5 V")
 	check("N3", "<=", 2, "mA", "steady current of an adapter pin")
 	check("N4", "<=", 4, "mA", "current in a serial line with one side off")
 }
