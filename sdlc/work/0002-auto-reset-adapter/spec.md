@@ -30,7 +30,7 @@ resets, flashes and reads the compute board as it does the D1 Mini.
 
 - R1: RTS asserted alone pulls EN low. DTR asserted alone pulls IO0 low. With both or neither asserted, the add-on pulls neither
   low, apart from the delay in R2. "Asserted" means the adapter's pin is low. (1, 3)
-- R2: EN stays below 0.6 V for 2 to 25 ms after RTS is released, also when DTR is asserted at that moment. The jig changes the two lines one
+- R2: EN stays below 0.6 V for 1 to 25 ms after RTS is released, also when DTR is asserted at that moment. The jig changes the two lines one
   after the other, and without this delay the ESP32 could start before IO0 is low. (1)
 - R3: A reset into the bootloader through the jig starts the ROM bootloader, shown by the boot mode in the serial log. (1)
 - R4: The first line of the boot log is recorded in 20 of 20 resets through the jig: 10 into firmware, 10 into the bootloader. (1, 2)
@@ -50,8 +50,8 @@ resets, flashes and reads the compute board as it does the D1 Mini.
 ### Non-functional
 
 - N1: EN is below 0.6 V during a reset, with V_BAT anywhere from 3.6 to 4.2 V, before and after the rework.
-- N2: At the end of a reset into the bootloader, IO0 is below 0.8 V from before EN starts to rise until at least 1 ms after EN
-  passes 2.5 V.
+- N2: At the end of a reset into the bootloader, IO0 is below 0.8 V from before EN passes 0.6 V, the highest level at which the
+  ESP32 is sure to stay in reset, until at least 1 ms after EN passes 2.5 V.
 - N3: The add-on draws at most 2 mA from any adapter pin in a steady state.
 - N4: With one side powered and the other off, at most 4 mA flows through each serial line.
 - N5: Serial works at 115200 and 460800 baud, the jig's default log and flash speeds.
@@ -75,7 +75,7 @@ DTR lines, so the adapter's VCC pin is not used.
 
 - **Strength.** The supervisor U3 pushes EN up with an estimated 15 mA when EN is held near 0 V. The BSS138 takes that to GND with a
   few ohms. In the usual circuit the current would go into the RTS pin, which is specified for 0.5 V at 2 mA.
-- **Delay.** The 100 nF discharges through 150 kΩ until the BSS138 lets go of EN. The simulation in ticket 02 gives 2.3 to 23.4 ms, with
+- **Delay.** The 100 nF discharges through 150 kΩ until the BSS138 lets go of EN. The simulation in ticket 02 gives 2.0 to 23.4 ms, with
   the BSS138's threshold from 0.8 to 1.5 V, a 5 % capacitor and up to 1 ms between the two USB messages. The short end is before the
   rework: U3 pushes 15 to 30 mA, and a weak BSS138 lets go early. The 1N4148 is needed: without it, the
   P-MOSFET's body diode would empty the capacitor as soon as DTR is asserted.
@@ -146,6 +146,10 @@ adapter when it is plugged in.
 - Bench supply or battery, up to 4.2 V: Jesus's choice.
 - 1 kΩ in series on the serial lines: limits current into whichever side is off, and is still fast enough for 460800 baud.
 - The electrical rules check is not part of `make check`: that would require KiCad on every machine that builds the jig.
-- R2 is 2 to 25 ms, changed from 5 to 15 ms on 2026-12-22, by Jesus: no part values meet 5 to 15 ms in every corner, because the BSS138's
+- R2 is 1 to 25 ms, changed from 5 to 15 ms on 2026-12-22, by Jesus: no part values meet 5 to 15 ms in every corner, because the BSS138's
   threshold and U3's push spread the delay too much. R2 is there so that IO0 is low before the ESP32 starts, and N2 checks that directly. Not
-  taken: 5 to 15 ms with 91 kΩ, which only holds after the rework, and by 0.02 ms.
+  taken: 5 to 15 ms with 91 kΩ, which only holds after the rework.
+- The lower limit of R2 is 1 ms, not 2 ms: with 3.3 V on RTS and DTR and 1 ms between the USB messages the simulation gives 2.0 ms, and with 3.1 V,
+  or with 2 ms between them, 1.0 ms. IO0 is low before EN passes 0.6 V in all of these.
+- N2 counts from when EN passes 0.6 V, changed from "before EN starts to rise" on 2026-12-22, by Jesus. Before the rework, EN creeps up by about
+  50 mV between the two USB messages, while IO0 is still high. That does no harm, because the ESP32 stays in reset below 0.6 V.
