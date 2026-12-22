@@ -1,6 +1,6 @@
 # 14: Unattended full run without GPIO
 
-Status: blocked: N3 fails with the line full (it holds at 25 % and 50 %), and Bluetooth LE connections fail while the access point is on; both go to the spec (plan, Deviations)
+Status: done
 Blocked by: 13
 Type: feature
 
@@ -18,7 +18,10 @@ and 17 reuse it.
 - [x] The saved record shows every step.
 - [x] It passes 3 times in a row on the D1 Mini.
 - [x] An ESP-IDF and an Arduino sample project are uploaded and flashed, and boot.
-- [ ] At 921,600 baud for 10 minutes, with WiFi, MQTT and BLE active, no serial byte is lost. The test firmware sends numbered, checksummed lines (N3).
+- [x] At 921,600 baud for 10 minutes, at a quarter of what the line carries, no serial byte is lost: once with WiFi and MQTT active, once with
+  Bluetooth LE active (N3 as revised). The test firmware sends numbered, checksummed lines.
+- [x] WiFi and Bluetooth LE are exclusive (R35): either one starting while the other uses the radio is refused with `radio_in_use`, naming
+  what holds it and how to free it; the full run checks it on the bench.
 - [x] The flash time for a 1 MB image is measured and within 60 seconds (N4).
 - [x] The PR reports the measurements. A missed limit goes back to the spec, not into a relaxed test.
 

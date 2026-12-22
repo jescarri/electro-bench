@@ -342,6 +342,10 @@ also needs the auto-reset circuit on the FTDI adapter.
   role is left: a scan that ended during a connection had freed it (found by the verifier, `TestAScanEndingDuringAConnectionKeepsTheRadio`).
 - The test firmware's `ble-connect` gives the connection its time limit too, not the library's 5 s: from the Pi, with the WiFi off, setting up
   a connection took up to 10 s (run `20261222T175333-a1ac1e76`: the board gave up at 5 s and the jig saw it connect 4 s later).
+- Evidence after the spec revision (2026-12-22, jig at `67fb368`, paused as above): `make check-pi` passes, N4 36.1 s. Soak at 25 %:
+  WiFi and MQTT run `20261222T172844-da9eab55` and Bluetooth LE run `20261222T174056-3bf892ec`, 197,629 lines (13.8 MB) each, none lost,
+  damaged or out of order, with 599 MQTT messages and 2,994 notifications meanwhile. Full runs `20261222T175811-c7b9edc2`, `…180145-43160c2e`,
+  `…180520-35c3006f` passed in a row, each with both radio refusals and no retry.
 - **N3 is measured at a quarter of the line** (spec N3 as revised), in two runs, one with WiFi and MQTT and one with Bluetooth LE: `make soak`
   runs both with a rest of 60 s between them. The full run and the soak pause 3 s between steps (`PAUSE`), at Jesus's request: the Pi and the
   board are low-power devices.
