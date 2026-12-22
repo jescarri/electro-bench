@@ -340,6 +340,8 @@ also needs the auto-reset circuit on the FTDI adapter.
   while it runs and has no operation that stops it, so a refusal because of a scan names the scan and says it ends by itself (retryable),
   instead of naming an operation. The Bluetooth LE driver counts the scans, connections and device starts that run, and keeps the radio while any runs or a
   role is left: a scan that ended during a connection had freed it (found by the verifier, `TestAScanEndingDuringAConnectionKeepsTheRadio`).
+- The test firmware's `ble-connect` gives the connection its time limit too, not the library's 5 s: from the Pi, with the WiFi off, setting up
+  a connection took up to 10 s (run `20261222T175333-a1ac1e76`: the board gave up at 5 s and the jig saw it connect 4 s later).
 - **N3 is measured at a quarter of the line** (spec N3 as revised), in two runs, one with WiFi and MQTT and one with Bluetooth LE: `make soak`
   runs both with a rest of 60 s between them. The full run and the soak pause 3 s between steps (`PAUSE`), at Jesus's request: the Pi and the
   board are low-power devices.
