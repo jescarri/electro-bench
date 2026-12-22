@@ -155,8 +155,9 @@ func (p *pins) boardSets(pin int, level string) {
 
 // boards stands in for the board driver, which offers core.ConnectedBoard.
 type boards struct {
-	mu sync.Mutex
-	id string
+	mu   sync.Mutex
+	id   string
+	busy bool // the board is being flashed
 }
 
 func (*boards) Name() string                       { return "board" }
@@ -174,9 +175,18 @@ func (b *boards) connect(id string) {
 	b.id = id
 }
 
+func (b *boards) flashing(is bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.busy = is
+}
+
 func (b *boards) ConnectedBoard() (id, chip string, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.busy {
+		return "", "", core.Refuse("board_busy", true, "A flash job is using the board.")
+	}
 	if b.id == "" {
 		return "", "", core.Fail("board_not_connected", "No known board is connected.")
 	}

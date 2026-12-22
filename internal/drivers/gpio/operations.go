@@ -181,12 +181,15 @@ func (d *Driver) set(_ context.Context, _ *core.Call, in setIn) (setOut, error) 
 func (d *Driver) change(l *line, active bool) (time.Time, error) {
 	err := l.hw.Set(active)
 	at := time.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if err != nil {
+		if _, gone := d.connected(); gone != nil {
+			return at, gone // the line was closed because the board is
+		}
 		return at, failed("line "+l.name, err)
 	}
-	d.mu.Lock()
 	l.set = active
-	d.mu.Unlock()
 	return at, nil
 }
 

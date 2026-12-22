@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jescarri/electro-bench/internal/benchconfig"
 	"github.com/jescarri/electro-bench/internal/core"
@@ -29,7 +30,11 @@ type Driver struct {
 	mu    sync.Mutex
 	board string // whose lines are open; empty when no board is known and every pin is released
 	lines map[string]*line
-	held  []Line // pins released because no board is known
+	held  []Line // the bench config's pins that are not lines of this board: released
+	none  bool   // no board is known, and every pin is in held
+
+	stop    chan struct{} // closed to end the watcher
+	watched sync.WaitGroup
 
 	log edgeLog
 }
@@ -51,7 +56,7 @@ func New(opts Options) *Driver {
 	if opts.Open == nil {
 		opts.Open = openPin
 	}
-	return &Driver{opts: opts}
+	return &Driver{opts: opts, stop: make(chan struct{})}
 }
 
 // Name implements core.Driver.
@@ -61,7 +66,28 @@ func (*Driver) Name() string { return "gpio" }
 func (d *Driver) Start(_ context.Context, c *core.Core) error {
 	d.core = c
 	d.log.init(c)
+	d.watched.Go(d.watch)
 	return nil
+}
+
+// watchEvery is how often the driver looks which board is connected.
+const watchEvery = 500 * time.Millisecond
+
+// watch releases the pins soon after the board is unplugged or swapped, also when nobody uses a line then: they would
+// go on driving the next board, with the wiring of the last one.
+func (d *Driver) watch() {
+	tick := time.NewTicker(watchEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-d.stop:
+			return
+		case <-tick.C:
+			d.mu.Lock()
+			_ = d.use() // health and the operations report the error
+			d.mu.Unlock()
+		}
+	}
 }
 
 // Flush implements core.Flusher.
@@ -104,6 +130,8 @@ func (d *Driver) Safe(context.Context) error {
 
 // Stop closes the pins. They keep their idle level.
 func (d *Driver) Stop() error {
+	close(d.stop)
+	d.watched.Wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.closeLines()
@@ -123,11 +151,15 @@ func (d *Driver) connected() (string, error) {
 	return id, err
 }
 
-// use makes the connected board's lines the open ones; they start idle. A board that comes back finds its lines as
-// they were. d.mu is held.
+// use makes the connected board's lines the open ones; they start idle. When the board is gone, it releases the pins. An
+// error that does not say so, such as a port that cannot be read, leaves them alone. d.mu is held.
 func (d *Driver) use() error {
 	id, err := d.connected()
 	if err != nil {
+		var e *core.Error
+		if errors.As(err, &e) && (e.Code == "board_not_connected" || e.Code == "several_boards") {
+			_ = d.release() // tried again at the next look
+		}
 		return err
 	}
 	return d.open(id)
@@ -143,6 +175,14 @@ func (d *Driver) open(id string) error {
 	i := slices.IndexFunc(d.opts.Boards, func(b benchconfig.Board) bool { return b.ID == id })
 	if i < 0 {
 		return core.Broken("internal", "The bench config has no board %s.", id)
+	}
+	// Closing a line leaves its pin driven, so the pins that this board does not use are made inputs.
+	mine := map[int]bool{}
+	for _, cfg := range d.opts.Boards[i].GPIO {
+		mine[*cfg.Pin] = true
+	}
+	if err := d.hold(mine); err != nil {
+		return failed("the pins", err)
 	}
 	lines := map[string]*line{}
 	for _, name := range slices.Sorted(maps.Keys(d.opts.Boards[i].GPIO)) {
@@ -166,13 +206,21 @@ func (d *Driver) open(id string) error {
 
 // release makes an input of every pin in the bench config. d.mu is held.
 func (d *Driver) release() error {
-	if d.held != nil {
+	if d.none {
 		return nil
 	}
 	if err := d.closeLines(); err != nil {
 		return err
 	}
-	seen := map[int]bool{}
+	if err := d.hold(map[int]bool{}); err != nil {
+		return err
+	}
+	d.none = true
+	return nil
+}
+
+// hold makes an input of every pin in the bench config that is not in seen. d.mu is held.
+func (d *Driver) hold(seen map[int]bool) error {
 	var errs []error
 	for _, b := range d.opts.Boards {
 		for name, cfg := range b.GPIO {
@@ -199,7 +247,7 @@ func (d *Driver) closeLines() error {
 	for _, hw := range d.held {
 		errs = append(errs, hw.Close())
 	}
-	d.board, d.lines, d.held = "", nil, nil
+	d.board, d.lines, d.held, d.none = "", nil, nil, false
 	return errors.Join(errs...)
 }
 

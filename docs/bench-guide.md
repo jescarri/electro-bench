@@ -65,7 +65,8 @@ the jig drives one. This test uses only weak pull resistors, and names what it f
 When it passes, add the `gpio` lines to `/etc/jig/bench.yaml` (they are in the example), restart `jigd`, and look at `jig gpio status`.
 A pin used twice or an unknown setting keeps `jigd` from starting: `journalctl -u jigd` has the reason.
 
-The lines belong to the board they are listed under. While no known board is connected, the jig releases every pin.
+The lines belong to the board they are listed under. When the board is unplugged or swapped, the jig releases
+its pins within a second; a board that is plugged in again starts with idle lines.
 
 ## Free the jig
 

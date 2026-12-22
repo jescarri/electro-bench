@@ -319,6 +319,58 @@ func TestTheConnectedBoardsLinesCount(t *testing.T) {
 	}
 }
 
+// Nobody uses a line in this test after the board is gone: the driver has to notice by itself.
+func TestPinsAreReleasedWhenTheBoardGoes(t *testing.T) {
+	p := newPins()
+	s := start(t, p, core.Options{})
+	j := s.Take()
+	for _, next := range []string{"", "unwired", "bare"} {
+		s.board.connect("mini")
+		j.Observe("gpio.set", `{"line":"sensor","state":"active"}`, nil)
+		if p.at(sensor) != "high" {
+			t.Fatalf("the sensor is %s", p.at(sensor))
+		}
+		s.board.connect(next)
+		jigtest.Eventually(t, "the sensor is released for board "+next, func() bool { return p.at(sensor) == "released" })
+	}
+	s.board.connect("mini")
+	jigtest.Eventually(t, "the sensor is idle again", func() bool { return p.at(sensor) == "low" })
+	if r := j.Op("gpio.read", `{"line":"sensor"}`); !strings.Contains(r.Body, `"set":"inactive"`) {
+		t.Error(r.Body)
+	}
+}
+
+func TestAFlashLeavesTheLinesAlone(t *testing.T) {
+	p := newPins()
+	s := start(t, p, core.Options{})
+	j := s.Take()
+	j.Observe("gpio.set", `{"line":"sensor","state":"active"}`, nil)
+	before := len(p.changes(sensor))
+	s.board.flashing(true)
+	time.Sleep(1200 * time.Millisecond) // longer than the driver takes to notice a board that is gone
+	s.board.flashing(false)
+	time.Sleep(600 * time.Millisecond)
+	if after := p.changes(sensor); len(after) != before {
+		t.Errorf("the sensor changed during a flash: %+v", after[before:])
+	}
+}
+
+func TestAPressOnABoardThatGoesSaysSo(t *testing.T) {
+	p := newPins()
+	s := start(t, p, core.Options{})
+	j := s.Take()
+	go func() {
+		for p.at(button) != "low" {
+			time.Sleep(time.Millisecond)
+		}
+		s.board.connect("")
+	}()
+	refused(t, j.Op("gpio.press", `{"line":"button","ms":1500}`), 503, "board_not_connected")
+	if p.at(button) != "released" {
+		t.Errorf("the button is %s", p.at(button))
+	}
+}
+
 func TestAFailureOfThePiIsAJigError(t *testing.T) {
 	p := newPins()
 	j := start(t, p, core.Options{}).Take()
