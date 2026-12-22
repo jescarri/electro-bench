@@ -48,9 +48,11 @@ func background(j *jigtest.Jig, op, input string) {
 // level. The jig's service is stopped meanwhile, because it holds the pins; its board driver runs in this test.
 func TestTheWiring(t *testing.T) {
 	s := connect(t)
-	h := s.Take()
-	testfw(t, h, "gpio-read")
-	h.Observe("hold.release", "", nil)
+	func() {
+		h := s.Take()
+		defer h.Op("hold.release", "") // also when the flash fails
+		testfw(t, h, "gpio-read")
+	}()
 	command(t, "systemctl", "stop", "jigd")
 	defer restart(t, s)
 	bench, err := benchconfig.Load("/etc/jig/bench.yaml")
@@ -60,6 +62,14 @@ func TestTheWiring(t *testing.T) {
 	own := jigtest.Start(t, core.Options{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}, board.New(board.Options{Boards: bench.Boards}))
 	defer own.Stop()
 	j := own.Take()
+	// The board starts afresh, so that the first command does not fall into the opening of the port.
+	var boot struct{ Position int64 }
+	j.Observe("board.reset", "", &boot)
+	var up waited
+	j.Observe("serial.wait", fmt.Sprintf(`{"pattern":"testfw ready","from":%d}`, boot.Position), &up)
+	if !up.Matched {
+		t.Fatal("the test firmware does not start")
+	}
 	for _, w := range wires {
 		tell(t, j, fmt.Sprintf("gpio-pull %d none", w.esp), "gpio pull")
 	}
