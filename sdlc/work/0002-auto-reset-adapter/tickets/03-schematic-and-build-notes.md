@@ -19,9 +19,9 @@ the parts list, wiring and build notes. The part values come from ticket 02 and 
 - [ ] The adapter's VCC and the V_BAT position of J3 are not connected, and the schematic says so (R7).
 - [ ] TXD goes to the board's RXD0 and RXD to its TXD0, each through 1 kΩ (R7).
 - [ ] The parts list gives quantity, value, package and marking. It includes the headers, the J3 plug, the breakout boards, the dummy load for ticket
-      04 and the Schottky diode for ticket 06.
+      04 and the 1N5819HW-7-F for ticket 06.
 - [ ] The build notes list the checks before the compute board is connected: pin order, and 3.3 V, not 5 V, on TXD, RTS and DTR when idle (R9).
-- [ ] The build notes describe the U3 rework: lift pin 2, Schottky diode between pin and pad, cathode to the pin (R12).
+- [ ] The build notes describe the U3 rework: lift pin 2, 1N5819HW-7-F between pin and pad, band (cathode) to the pin (R12).
 - [ ] A PDF of the schematic is next to it. KiCad's local files are ignored by git.
 - [ ] Jesus has read the schematic and build notes, and says they are enough to build from.
 - [ ] `make check` passes.

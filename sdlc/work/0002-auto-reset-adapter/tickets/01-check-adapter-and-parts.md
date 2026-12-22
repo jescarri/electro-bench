@@ -22,7 +22,7 @@ adapter for the voltage checks.
       boards are written down.
 - [ ] The maker and tolerance of the 100 nF capacitors in hand are written down, for ticket 02.
 - [ ] With RESET pressed by hand and a serial terminal open at 115200 baud, the compute board prints the ROM's first boot line, including the boot
-      mode. Its V_BAT is supplied at 3.6 V (R4).
+      mode. Its V_BAT is supplied at 3.5 V (R4).
 - [ ] The adapter's photo is in `hardware/auto-reset/`.
 - [ ] Any mismatch is reported to Jesus before ticket 03 starts, and its effect on the circuit is in `plan.md` under Deviations.
 

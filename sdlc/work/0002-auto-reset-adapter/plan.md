@@ -48,6 +48,26 @@ Install it as `docs/installed-software.md` says.
 the EN channel's P-MOSFET, so the 100 nF starts to discharge then. EN's hold after RTS is released is shorter by the time between the two USB
 messages, which has not been measured. The simulation uses 0 to 1 ms.
 
+**Compute board.** Read from its schematic, the part number Jesus gave, TI's datasheet, and the measurements in his blog posts
+(`compute-board`, `compute-board-hal` and `compute-board-deepsleep` on jesus.identitylabs.mx):
+
+- U3 is a TPS3839G33DBZR. It resets the board when V_BAT falls below 3.08 V (3.126 V at worst), and releases about 31 mV higher.
+- The module is a WROOM-32E-N8 with 8 MB of flash. WiFi peaks reach about 354 mA. Deep sleep draws 20.74 µA for the whole board; the supply
+  voltage of that measurement is not given.
+- IO0 has no external pull-up, only the ESP32's internal one, about 45 kΩ.
+- The ROM's boot output has been seen on this board, so the LED on GPIO15 does not always silence it. Ticket 01 still checks it.
+
+**Supply voltage.** 3.5 V on the V_BAT connector until the diode is fitted. EN stays below its 3.6 V limit, and U3 has 0.37 V of margin. Do not feed
+the 3.3 V rail instead: U3 would be unpowered and could hold EN low.
+
+**Diode for the rework.** 1N5819HW-7-F (SOD-123), which Jesus has. It must be a Schottky: a Zener or a silicon diode drops 0.5 to 0.7 V, too close to
+the 0.6 V below which EN has to go. Its leakage flows through R7 (10 kΩ) and lifts EN by 0.1 V per 10 µA. At 4 V it leaks 10 µA typical and 50 µA at
+most at 25 °C, and about 1 mA at 100 °C. For the next board revision, a low-leakage type such as BAT54T1G (SOD-123, at most 2 µA at 25 V) is better.
+
+**Possible fault on the 3.3 V rail, calculated, not measured.** Without the diode, U3 drives EN to V_BAT, and R7 carries up to 90 µA from there into the
+3.3 V rail. In deep sleep the ESP32 needs only about 5 µA and the regulator cannot sink current, so the rail could rise well above 3.6 V, the
+ESP32's absolute maximum, on a full battery. The diode should end this. Ticket 06 measures it.
+
 **Bench config.** The Pi's file is `/etc/jig/bench.yaml`. `make deploy` creates it only when it is missing, so the new entry is added by hand,
 followed by `sudo systemctl restart jigd`. An unknown key or an invalid value stops the service. The serial number is case-sensitive. Only one
 known board may be plugged in, so unplug the D1 Mini. When the adapter is not listed yet, `jig board status` shows its IDs in the reason.
@@ -83,8 +103,10 @@ Flash first. The port-opening test waits until the board stops printing, and nev
 - **The tests overwrite the compute board's firmware**: mitigation: ticket 05 reads and verifies its whole flash first.
 - **The status LED on GPIO15 silences the boot log**: noticed in ticket 01. If so, R3 and R4 cannot be shown as written, and the work goes back
   to Jesus before anything is built.
-- **EN goes above 3.6 V, and each reset overloads U3, until the rework**: accepted in the spec. Until ticket 06 the bench supply stays at 3.6 V,
-  apart from the short N1 measurement at 4.2 V.
+- **EN goes above 3.6 V, and each reset overloads U3, until the rework**: accepted in the spec. Until ticket 06 the bench supply stays at 3.5 V.
+  This narrows N1: before the rework, 4.2 V is proven by the simulation and the dummy load only, not on the compute board.
+- **The 1N5819HW leaks too much when warm**: EN or the 3.3 V rail goes above 3.6 V on a full battery. Noticed in ticket 06, which measures both with
+  the board warm. Mitigation: replace it with a BAT54T1G.
 - **The rework damages the compute board**: noticed when ticket 06 repeats the tests. Mitigation: the add-on is already proven by then, so a new
   failure points to the rework.
 
