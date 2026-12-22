@@ -97,6 +97,11 @@ says what it did and what it observed, or why it could not act. The agent judges
 - R21: As a device: the jig advertises services and characteristics described in a profile the agent uploads, accepts the board's
   connection, serves reads, records writes, and sends notifications on request or on a timed script. (7)
 - R22: As a client: the jig scans, connects, lists services, reads, writes and subscribes to notifications. (7)
+- R35: WiFi and Bluetooth LE are never in use at the same time, because the Pi 4's WiFi and Bluetooth share one radio. While WiFi is
+  in access point or client mode, or scanning, a Bluetooth LE scan, connection or device role is refused, and the refusal names the
+  WiFi mode and how to turn it off, or for a scan that it ends by itself. While a Bluetooth LE role is active or a scan runs, starting either WiFi mode or a WiFi scan is
+  refused the same way. The jig never switches one off to start the other. The broker needs the access point (R16), so it excludes
+  Bluetooth LE too. With a Bluetooth adapter that has its own radio, set on the Pi, the rule no longer applies. (3, 4, 5, 7, 8)
 
 **Runs and results**
 
@@ -131,7 +136,8 @@ says what it did and what it observed, or why it could not act. The agent judges
 - N1: The jig keeps the board free of unwanted resets: opening the serial port or restarting the service does not reset it.
 - N2: Timeline timestamps have 1 ms resolution. GPIO presses and sequence steps of 20 ms or more are within 10 ms of the request.
   Linux gives no hard guarantee, so the actual time is always reported.
-- N3: No serial bytes are lost at 921,600 baud during a 10-minute run with WiFi, MQTT and BLE active.
+- N3: No serial bytes are lost at 921,600 baud during a 10-minute run in which the board sends at a quarter of what the line carries
+  (about 23 KB/s), once with WiFi and MQTT active and once with Bluetooth LE active (R35).
 - N4: Flashing a 1 MB image at 460,800 baud finishes within 60 seconds.
 - N5: The API's listen address is configurable and defaults to the Ethernet interface only. It works unchanged behind a reverse proxy
   that adds HTTPS, including live streams and uploads, and the CLI accepts `https://` addresses.
@@ -219,6 +225,8 @@ Two known boards connected at once is a jig error that names both.
 - Cutting power to the board: the jig resets it but cannot power-cycle it
 - Decoding crash addresses: the agent has the ELF file and the tools on its own machine
 - MQTT over TLS
+- WiFi and Bluetooth LE at the same time (R35): needs a separate Bluetooth adapter on the Pi, kept as an idea in
+  `sdlc/inbox/bluetooth-dongle.md`
 - HTTPS in the jig itself: Jesus will add Caddy with Let's Encrypt certificates later
 
 ## Flagged concerns
@@ -230,12 +238,19 @@ Two known boards connected at once is a jig error that names both.
   all of these (R33).
 - The service runs as root: Jesus. Resolved: accepted. A flaw in the API would expose the whole Pi, so uploads are never executed on
   the Pi, archive paths are checked, and child programs never get their arguments through a shell (N10).
-- Bluetooth and WiFi share one radio chip, so using both at once may slow either: Jesus. Assumed: acceptable for these tests. Because:
-  they send little data. Confirm: Jesus, from the first full run.
+- Bluetooth and WiFi share one radio chip, so using both at once may slow either: Jesus. Resolved (2026-12-22): measured in ticket 14,
+  connecting over Bluetooth LE with the jig's access point on and the board on it failed in 33 of 33 tries, and with no WiFi in 1 of 6.
+  WiFi and Bluetooth LE are therefore exclusive (R35). A test of firmware that uses both at once is not possible on this jig until it
+  has a separate Bluetooth adapter.
 - Auto-reset circuit for the bare WROOM-32E is not built yet: Jesus. Assumed: work starts on the D1 Mini. Because: it has its own
   circuit. The full run on the bare module waits for the circuit. Confirm: Jesus.
 - Timing and speed limits N2 to N4 are not measured yet: Jesus. Assumed: reachable on a Pi 4. Because: they are well within what
   the hardware normally does. Confirm: Jesus, from the first hardware results; missing one means changing the spec.
+  Measured in ticket 14 (2026-12-22): N4 is met, 1 MB in about 36 s. N3 as first written, with the line full for 10 minutes, was missed:
+  12 or 13 lines lost a few times in 10 minutes, most likely the USB adapter's 576-byte buffer overflowing during a pause in the Pi's USB
+  polling, with no flow control on the D1 Mini. At a quarter and at half of the line nothing was lost.
+- N3's pace is a quarter of the line: Jesus. Assumed: 25 %. Because: Jesus asked not to push the Pi and the board, which are low-power
+  devices, and 25 % (23 KB/s) is far above what firmware logs; 50 % also held but left less margin. Confirm: Jesus, on this MR.
 
 ## Decisions
 
@@ -251,5 +266,11 @@ Two known boards connected at once is a jig error that names both.
 - No takeover of a held jig (Jesus): a client waits for release or expiry, or Jesus restarts the service on the Pi. Not taken: admin
   tokens, or a force flag.
 - The CLI reads its operations from the jig: a new driver needs no CLI release. Not taken: compiling the list into the CLI.
+- WiFi and Bluetooth LE are exclusive for now (Jesus, 2026-12-22): the shared radio of the Pi 4 makes Bluetooth LE connections fail
+  while the access point runs. A refusal names what holds the radio, as R10 does for WiFi modes. Not taken: switching one off
+  silently, or allowing both and reporting failures as board faults. A dedicated Bluetooth adapter comes later.
+- N3 is measured at a quarter of the line, not with the line full (Jesus, 2026-12-22): the board and the Pi are low-power devices and
+  tests should not push them; a full line for 10 minutes is not a use the jig is for. Not taken: hardware flow control, which the
+  D1 Mini's wiring does not offer.
 - Changing the bench config needs access to the Pi: it describes physical wiring, and a wrong direction can damage a board. Not
   taken: editing it through the API.
