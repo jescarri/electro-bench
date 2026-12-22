@@ -13,6 +13,13 @@ type AccessPoint interface {
 	OnAccessPointEnd(f func()) (cancel func())
 }
 
+// ConnectedBoard is what the board driver offers to drivers whose work depends on the board's chip, such as
+// Bluetooth, which an ESP8266 lacks.
+type ConnectedBoard interface {
+	// ConnectedBoard returns the ID and chip of the connected board, or the jig error that says why no board is known.
+	ConnectedBoard() (id, chip string, err error)
+}
+
 // Offer makes a capability, such as AccessPoint, available to the other drivers. Drivers offer theirs in Start.
 func (c *Core) Offer(capability any) {
 	c.mu.Lock()

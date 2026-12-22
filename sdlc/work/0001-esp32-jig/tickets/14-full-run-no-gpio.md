@@ -1,6 +1,6 @@
 # 14: Unattended full run without GPIO
 
-Status: todo
+Status: blocked: N3 fails with the line full (it holds at 25 % and 50 %), and Bluetooth LE connections fail while the access point is on; both go to the spec (plan, Deviations)
 Blocked by: 13
 Type: feature
 
@@ -14,13 +14,13 @@ and 17 reuse it.
 
 ## Acceptance criteria
 
-- [ ] `make fullrun` covers upload, flash, reset, boot log, access point with and without internet, client mode, HTTP requests, web proxy, MQTT with a broker restart, and both BLE roles.
-- [ ] The saved record shows every step.
-- [ ] It passes 3 times in a row on the D1 Mini.
-- [ ] An ESP-IDF and an Arduino sample project are uploaded and flashed, and boot.
+- [x] `make fullrun` covers upload, flash, reset, boot log, access point with and without internet, client mode, HTTP requests, web proxy, MQTT with a broker restart, and both BLE roles.
+- [x] The saved record shows every step.
+- [x] It passes 3 times in a row on the D1 Mini.
+- [x] An ESP-IDF and an Arduino sample project are uploaded and flashed, and boot.
 - [ ] At 921,600 baud for 10 minutes, with WiFi, MQTT and BLE active, no serial byte is lost. The test firmware sends numbered, checksummed lines (N3).
-- [ ] The flash time for a 1 MB image is measured and within 60 seconds (N4).
-- [ ] The PR reports the measurements. A missed limit goes back to the spec, not into a relaxed test.
+- [x] The flash time for a 1 MB image is measured and within 60 seconds (N4).
+- [x] The PR reports the measurements. A missed limit goes back to the spec, not into a relaxed test.
 
 ## Proof
 

@@ -23,6 +23,9 @@ this rule was added on 2026-12-21 (without it the tests fail with a message that
 `echo 'owner /tmp/jig-mqtt-*/** r,' | sudo tee /etc/apparmor.d/local/mosquitto && sudo apparmor_parser -r /etc/apparmor.d/mosquitto`. To undo it, delete the
 file and run the second command again. The Pi has AppArmor off.
 
+The Bluetooth LE driver's tests run a private `dbus-daemon` with a fake BlueZ (ticket 11). Ubuntu has it already (package `dbus-daemon`,
+1.16.2), so nothing was installed for them.
+
 Apart from those packages and `/etc/apparmor.d/local/mosquitto`, no system package was installed and no system file was changed. `jig login` saves the jig's address and token in
 `~/.config/jig/config.json`.
 

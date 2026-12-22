@@ -93,10 +93,33 @@ func TestFlashAnd1MBWithin60Seconds(t *testing.T) {
 	j := hold(t)
 	data := make([]byte, 1<<20) // random, so that compression does not help
 	_, _ = rand.Read(data)
-	// At 2 MB, past the test firmware, which passed 1 MB with its WiFi, WebSocket and MQTT code; both boards have 4 MB.
-	id := upload(t, j, bundle.Source{Offset: 2 << 20, Data: data})
-	done := flashed(t, j, startFlash(t, j, id, ""))
-	t.Logf("test firmware and 1 MB of random data: %.1f s", done.Result.Seconds)
+	// N4 is about a 1 MB image, so the bundle holds only that, in the last MB of the 4 MB flash: with huge_app.csv it covers only the
+	// last 64 KB of the app partition (room for a 2.9 MB test firmware), then SPIFFS and the core dump, which the test firmware does
+	// not use. Whatever firmware the board had, it still boots; only that is checked.
+	var s status
+	j.Observe("board.status", "", &s)
+	_, archive, err := bundle.Pack(s.Chip, bundle.Flash{Mode: "keep", Freq: "keep", Size: "keep"}, []bundle.Source{{Offset: 3 << 20, Data: data}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := j.Do(http.MethodPut, "/v1/bundles", bytes.NewReader(archive))
+	if !r.OK {
+		t.Fatal(r.Body)
+	}
+	var up struct{ Observed struct{ Bundle string } }
+	if err := json.Unmarshal([]byte(r.Body), &up); err != nil {
+		t.Fatal(err)
+	}
+	var done job
+	j.Observe("job.wait", `{"job":"`+startFlash(t, j, up.Observed.Bundle, "")+`"}`, &done)
+	if done.State != "succeeded" {
+		t.Fatalf("%+v", done)
+	}
+	var first waited
+	if j.Observe("serial.wait", fmt.Sprintf(`{"pattern":%q,"from":%d}`, firstLine, done.Result.Position), &first); !first.Matched {
+		t.Fatal("the board did not boot after the flash")
+	}
+	t.Logf("1 MB of random data: %.1f s", done.Result.Seconds)
 	if done.Result.Seconds > 60 {
 		t.Error("that is more than 60 s")
 	}

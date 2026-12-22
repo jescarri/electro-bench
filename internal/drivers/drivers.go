@@ -7,6 +7,7 @@ import (
 
 	"github.com/jescarri/electro-bench/internal/benchconfig"
 	"github.com/jescarri/electro-bench/internal/core"
+	"github.com/jescarri/electro-bench/internal/drivers/ble"
 	"github.com/jescarri/electro-bench/internal/drivers/board"
 	"github.com/jescarri/electro-bench/internal/drivers/mqtt"
 	"github.com/jescarri/electro-bench/internal/drivers/wifi"
@@ -32,5 +33,6 @@ func All(cfg Config) []core.Driver {
 		wifi.New(wifi.Options{Interface: cfg.WiFi, Uplink: cfg.Uplink, Network: cfg.WiFiNetwork, ProxyListen: cfg.ProxyListen,
 			Tokens: cfg.Tokens, Log: cfg.Log}),
 		mqtt.New(mqtt.Options{AgentListen: cfg.MQTTListen, Log: cfg.Log}),
+		ble.New(ble.Options{Log: cfg.Log}),
 	}
 }

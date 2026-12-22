@@ -1,17 +1,17 @@
 # `make check` is the check_command in sdlc/config.yml: it must fail on any problem.
-.PHONY: check check-scripts lint test build deploy check-pi check-browser
+.PHONY: check check-scripts lint test build deploy check-pi check-browser reference fullrun soak
 
 PI      ?= jescarri@192.168.2.97
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 SCRIPTS := $(wildcard sdlc/bin/*) sdlc/hooks/plan-gate $(wildcard sdlc/evals/*/check)
-OURS    := $(wildcard deploy/*.sh) test/browser/check.sh
+OURS    := $(wildcard deploy/*.sh) test/browser/check.sh $(wildcard test/fullrun/*.sh)
 
 check: check-scripts lint test
 
 check-scripts:
 	@set -e; for f in $(SCRIPTS); do bash -n "$$f"; done
-	@shellcheck $(OURS)
+	@shellcheck -x $(OURS)
 	@echo "scripts: ok"
 
 # Covers formatting, go vet and the linters, for normal code and for the tests that run on the Pi.
@@ -21,6 +21,10 @@ lint:
 
 test:
 	go test -race ./...
+
+# The operation reference, from the operations of this build. make check fails when docs/reference.md is out of date.
+reference:
+	go run ./cmd/jigd reference >docs/reference.md
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/jig ./cmd/jig
@@ -37,3 +41,15 @@ check-pi: deploy
 # Headless Chromium on this machine uses the board's pages through the jig's web proxy (ticket 09). Needs the bench.
 check-browser: deploy
 	test/browser/check.sh $(lastword $(subst @, ,$(PI)))
+
+# Every action except GPIO on the connected board, through the CLI, with nobody at the bench (ticket 14). Resets and flashes it.
+BOARD ?= d1-mini-esp32
+fullrun: build
+	test/fullrun/fullrun.sh $(BOARD)
+
+# The serial line at 921,600 baud for 10 minutes with WiFi, MQTT and Bluetooth LE active (N3). SOAK_SECONDS=60 for a short one;
+# SOAK_PACE=25 sends at a quarter of what the line carries instead of as fast as it can.
+SOAK_SECONDS ?= 600
+SOAK_PACE ?= 100
+soak: build
+	test/fullrun/soak.sh $(BOARD) $(SOAK_SECONDS) $(SOAK_PACE)

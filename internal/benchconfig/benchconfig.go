@@ -51,6 +51,11 @@ type Line struct {
 // Chips lists the chips the jig knows, by esptool's names.
 var Chips = []string{"esp8266", "esp32", "esp32s2", "esp32s3", "esp32c2", "esp32c3", "esp32c5", "esp32c6", "esp32c61", "esp32h2", "esp32p4"}
 
+// Bluetooth says whether a chip has Bluetooth LE. The ESP8266, ESP32-S2 and ESP32-P4 have none.
+func Bluetooth(chip string) bool {
+	return slices.Contains(Chips, chip) && !slices.Contains([]string{"esp8266", "esp32s2", "esp32p4"}, chip)
+}
+
 var (
 	name = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 	hex4 = regexp.MustCompile(`^[0-9a-f]{4}$`)

@@ -1,6 +1,6 @@
 # 13: Skill and guides
 
-Status: todo
+Status: done
 Blocked by: 09, 10, 12
 Type: feature
 
@@ -13,11 +13,11 @@ adds it. Fill in the empty sections of `AGENTS.md` with what the earlier tickets
 
 ## Acceptance criteria
 
-- [ ] `skills/jig/SKILL.md` covers setup, taking and releasing the jig, the flash and boot log workflow, and telling a jig error from a firmware failure (R32).
-- [ ] The upload guide covers PlatformIO, ESP-IDF and Arduino (R32).
-- [ ] The operation reference is generated, and the jig serves it to token holders (R29, R30).
-- [ ] The bench guide tells Jesus how to install, manage tokens, edit the bench config and free the jig by restarting it.
-- [ ] A fresh agent with only these files and a token flashes an unseen project and reports its boot log with no help (R32).
+- [x] `skills/jig/SKILL.md` covers setup, taking and releasing the jig, the flash and boot log workflow, and telling a jig error from a firmware failure (R32).
+- [x] The upload guide covers PlatformIO, ESP-IDF and Arduino (R32).
+- [x] The operation reference is generated, and the jig serves it to token holders (R29, R30).
+- [x] The bench guide tells Jesus how to install, manage tokens, edit the bench config and free the jig by restarting it.
+- [x] A fresh agent with only these files and a token flashes an unseen project and reports its boot log with no help (R32).
 
 ## Proof
 

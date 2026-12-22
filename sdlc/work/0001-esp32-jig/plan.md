@@ -250,3 +250,83 @@ also needs the auto-reset circuit on the FTDI adapter.
 - Review (security): in client mode the board's DHCP answer sets the network that the jig routes to the WiFi. A hostile board handing
   out `0.0.0.0/1` would have taken the Pi's own traffic to half the internet. The jig now takes a board network only inside the private
   ranges of RFC 1918 and no wider than a /16 (`wifi_network_refused`).
+- Tickets 11 to 14 are built on one branch and merged by one MR, at Jesus's request.
+- **Bluetooth LE as a device** (ticket 11). The board driver offers `core.ConnectedBoard`, from which the BLE driver learns the connected chip;
+  which chips have Bluetooth is `benchconfig.Bluetooth`. A profile names the services to advertise in `advertise`, none by default: the
+  advertisement holds 31 bytes, and the jig refuses a profile whose name and UUIDs do not fit rather than letting BlueZ shorten the name.
+  Every UUID in a profile is unique, so that operations name a characteristic by its UUID alone. A characteristic's writes become its value.
+  The jig turns the adapter's `Pairable` off and offers no flag that needs pairing. Calls to BlueZ never start it through D-Bus activation,
+  so a stopped BlueZ is reported as stopped. The operations are `ble.device-start`, `-stop`, `-status`, `-set`, `-notify` and `-script`.
+- The CLI reads any JSON flag from a file with `@path`, such as `jig ble device-start --profile @hr.json`.
+- The ESP32 test firmware uses the `huge_app.csv` partition table (3 MB app, no OTA): WiFi and Bluetooth LE together are 1.76 MB.
+- The fake BlueZ is `internal/drivers/ble/fakebluez`, on a private `dbus-daemon` that each test starts; it needs `dbus-daemon` on the machine.
+  The Pi has no `rfkill` program, so the Pi test blocks the radio through `/sys/class/rfkill`.
+- **Bluetooth LE as a client** (ticket 12). A scan first removes the devices BlueZ remembers that are neither connected nor paired, so every
+  device it reports was seen by this scan. `ble.connect` removes the board's device the same way before it scans for it and connects: BlueZ
+  keeps a device's services across connections, and would otherwise report what older firmware had. Notifications are waited on with
+  `ble.wait`, which counts them like positions in the serial log (`seq`, `from`, `next`), rather than with a stream. One client connection
+  at a time. Both roles at once work on the Pi 4 with the ESP32.
+- The Pi test changes the board's services by flashing the test firmware again and serving the other set (`ble-serve b`): to BlueZ that is the
+  same address with another GATT database, which is what other firmware is.
+- The ESP32's BLE library (Arduino-ESP32 4.0) refuses a characteristic whose permissions do not match its properties, and says so only in
+  its log; the test firmware checks for it.
+- **The reference** (ticket 13) is made from the operation list by `internal/reference`, and served three ways: `docs/reference.md` (written by
+  `make reference`, compared by a test in `make check`), `jig reference`, and `GET /v1/reference` (JSON with the markdown in `observed.markdown`).
+  `jigd reference` prints it without a bench config, for the Makefile.
+- **The eval `jig-flash-unseen`** reads the jig's run records, not the build: ESP-IDF puts the compile time in the app, so an agent's own build has
+  another bundle ID than the check could compute. The proof is a random keeper code that the app prints at boot: the check passes when a run
+  flashed a bundle, read the serial log afterwards, the boot after the flash is the lighthouse app, and the agent reports its keeper. First run
+  (a fresh agent with only the skill and the guides): PASS, run `20261221T230723-e0b874d1`, keeper `46fd2b93`, 2.6 minutes. It found that the
+  skill said the CLI waits for `board flash` (it waits only with `--wait`), and did not say whether `JIG_URL` wins over a saved login; both fixed.
+- **The full run** (ticket 14) is `test/fullrun/fullrun.sh`, in bash on the CLI, with its helpers in `lib.sh`. The web proxy is used with curl,
+  which stands in for a browser; everything else goes through `bin/jig`. It exits 2 on a jig error, 3 when the board does not do what a step
+  expects, and with any other code when the script or this machine failed, so that no such failure reads as the board's, keeps the record in `test/fullrun/out/<run>/`, and marks each step in the serial log while the test firmware runs. It retries
+  `ble connect` once when the jig calls the error retryable, as the skill tells agents to, and lists the retry in the summary: a connection
+  from the Pi failed once with `le-connection-abort-by-local` while the jig's access point and the board's WiFi were on.
+- Besides the CLI, the full run reads the address and token for curl from `JIG_URL` and `JIG_TOKEN`, or else from the CLI's own
+  `~/.config/jig/config.json`, because the proxy's password is the token.
+- The two samples are in `test/fullrun/samples/` and built by the run when their output is missing; on the ESP32 only, for now.
+- **N3** is a separate script, `test/fullrun/soak.sh` (`make soak`), because it takes 10 minutes. The test firmware's `stream` command sends
+  numbered lines with a CRC-32 as fast as the line carries them, while it publishes over MQTT once a second and notifies the jig over Bluetooth
+  LE five times a second; nothing else prints during the stream. `n3check.py` reads the record and counts missing, damaged and reordered lines.
+- Reaching the internet is checked as in the Pi test: TCP to 1.1.1.1 port 80, where a refusal within 1 s counts as reached. Port 443 timed out
+  from the bench network.
+- **N3 is missed** (ticket 14, back to the spec). Two 10-minute runs at 921,600 baud with WiFi, MQTT and Bluetooth LE active each lost lines:
+  run `20261221T232801-6012f0da` 13 of 752,814 lines (52.7 MB) in one gap of about 850 bytes, 46 s in; the verifier's run
+  `20261222T003719-98789ab8` 12 lines in two gaps, 1 s and 16 s in. A 60-second run lost nothing. Everything else arrived whole and in order,
+  with 599 MQTT messages and 2,995 notifications meanwhile. So the loss recurs, a few times in 10 minutes. The board cannot drop bytes (its `Serial.print` waits), and the jig had no event
+  then. About 9 ms of data, more than the CP2104's 576-byte receive buffer: most likely that buffer overflowed during a pause in the Pi's USB
+  polling. The D1 Mini uses RTS and DTR for reset, so there is no flow control to make the adapter wait.
+- **Connecting over Bluetooth LE while the jig's access point is on mostly fails** on the Pi 4 (shared WiFi and Bluetooth radio): with the board on
+  the access point, 0 of 33 connects; with the access point on and the board off it, 1 of 3; with no WiFi, 5 of 6. Each attempt ends after about
+  1 s with `le-connection-abort-by-local`. A connection made before the access point starts keeps working (the soak), so the soak connects first.
+  A longer LE supervision timeout (4 s instead of 420 ms) did not help. This goes to the spec with N3: a separate Bluetooth adapter on the Pi is
+  the likely fix.
+- **N4 is met**: 1 MB of random data flashes in 36.2 s and 36.6 s at 460,800 baud (`TestFlashAnd1MBWithin60Seconds`, which now flashes a bundle
+  of only that image: with Bluetooth the test firmware grew to 1.87 MB, and the test had measured 2.87 MB, 73.6 s). The test firmware itself,
+  1.87 MB, takes about 43 s.
+- Full runs on the ESP32 (`d1-mini-esp32`): 7 runs, 6 passed, 3 in a row twice over (runs `20261221T233955`, then `…234343`, `…234534`,
+  `…234725`), about 2 minutes each. The one failure (`20261221T234148`) was in `ble-jig-as-device`: the jig advertised and the board connected
+  6 s later, but the board's library gave up first (`ble connect failed: Timeout`), the same slow connection set-up as above. Unbinding the
+  board's USB device during a run ends it with exit 2 and `port_unavailable` (run `20261221T234937`).
+- **Reads are no notifications** (ticket 12, found by the verifier). BlueZ stores a read's value in the characteristic's `Value` and reports the
+  change before the read's reply, as it does a notification. The jig counts only changes of characteristics it subscribed to, and drops the change
+  that equals the value of a read of the same characteristic, while the read runs or up to 2 s after it. A notification with the same value as that
+  read, sent in the same moment, is dropped with it. The fake BlueZ now reports reads the same way.
+- `ble.subscribe` marks the characteristic subscribed and sets where `ble.wait` starts before it asks BlueZ, and undoes both if BlueZ refuses: a board
+  may notify as soon as it is subscribed, before the reply. The fake cannot force that order inside a test, so
+  `TestANotificationRightAtTheSubscription` passes with the old order too; it guards the behaviour, not the race.
+- `TestTheJigUsesTheBoardAsABluetoothClient` retries a `ble_connect_failed` connect once, as the skill tells agents to, and logs it: it failed twice
+  on `le-connection-abort-by-local` (see above), which is the radio, not the client role it tests.
+- Final evidence on the finished tree: full runs `20261222T010640-8549244f`, `…010831-88902590`, `…011023-fb5def38` passed in a row; N4 36.1 s; the
+  Bluetooth Pi tests pass.
+- **N3 below line capacity.** The firmware's `stream` takes a pace, as a share of what the line carries (`make soak SOAK_PACE=25`). The runs above
+  sent as fast as the line allows, 95 % of it, for 10 minutes: the CP2104's 576-byte buffer then fills in 6.5 ms, so any longer pause in the Pi's
+  USB polling loses a burst. Paced, the same buffer has 4 or 2 times longer:
+  - 25 % (23 KB/s), run `20261222T014557-a60ddc0e`: 197,629 lines, 13.8 MB, none lost or damaged; 599 MQTT messages and 2,994 notifications meanwhile.
+  - 50 % (46 KB/s), run `20261222T015702-f308490a`: 395,257 lines, 27.7 MB, none lost or damaged; but the Bluetooth LE link dropped 2 minutes in
+    (reason 0x08, supervision timeout, with the access point on), so for 8 minutes only WiFi and MQTT were active.
+  - 50 % again, run `20261222T020826-0a671f8f`: 395,257 lines, 27.7 MB, none lost or damaged, with the Bluetooth LE link up throughout (599 MQTT
+    messages, 2,993 notifications).
+  So N3 holds at a quarter and at half of what the line carries, and fails only when the line is full for 10 minutes. Whether N3 means a full line
+  is for the spec.
