@@ -96,8 +96,9 @@ static Command apStart("ap-start", "<ssid> <password> [ip]: start an own access 
 });
 
 static Command apStop("ap-stop", ": stop the own access point", [](const String &) {
+  // softAPdisconnect(true) turns the WiFi off itself. A WiFi.mode(WIFI_OFF) right after it raced with the events of a
+  // device leaving and aborted in esp_netif (run 20261222T182302-d87acaea).
   WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_OFF);
   Serial.println("ap stopped");
 });
 

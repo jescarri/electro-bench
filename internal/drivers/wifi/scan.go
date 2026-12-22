@@ -35,6 +35,10 @@ func (d *Driver) scan(ctx context.Context, _ *core.Call, _ struct{}) (scanOut, e
 	}
 	iface := d.opts.Interface
 	if mode == modeOff {
+		if err := d.claimRadio("scan"); err != nil {
+			return scanOut{}, err
+		}
+		defer d.freeRadio()
 		if out, err := d.opts.System.Command(ctx, "ip", "link", "set", iface, "up"); err != nil {
 			return scanOut{}, core.Fail("wifi_scan_failed", "The jig could not turn %s on to scan: %v %s", iface, err, out)
 		}

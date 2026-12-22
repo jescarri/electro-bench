@@ -90,6 +90,11 @@ Each feature has its operations in `jig reference`. In short:
   and `stop`/`start` to test reconnection.
 - **Bluetooth LE** (`jig ble ...`): be a device for the board from a JSON profile (`device-start --profile @profile.json`), or connect to
   the board as a client (`scan`, `connect`, `read`, `write`, `subscribe`, `wait`). Not on an ESP8266: it has no Bluetooth.
+- **WiFi or Bluetooth LE, one at a time.** The Pi's WiFi and Bluetooth share one radio, so while the jig's WiFi is on (either mode, or a
+  scan) every Bluetooth LE start is refused with `radio_in_use`, and the other way round. The refusal names what holds the radio
+  (`details.holder`, `details.use`) and the operation that frees it (`details.free`, such as `wifi.off`, `ble.device-stop` or
+  `ble.disconnect`). Finish one, free the radio, then start the other. Test the board's WiFi and its Bluetooth in separate steps; firmware
+  that needs both at once cannot be tested on this jig yet.
 
 ## What happened, afterwards
 

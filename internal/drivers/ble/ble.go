@@ -34,7 +34,10 @@ const (
 type Options struct {
 	Bus     string // D-Bus address; default the system bus
 	Adapter string // default hci0
-	Log     *slog.Logger
+	// OwnRadio says that the adapter has a radio of its own, such as a USB adapter. Without it, the adapter shares the
+	// Pi 4's radio with the WiFi, and Bluetooth LE is refused while the WiFi uses it (R35).
+	OwnRadio bool
+	Log      *slog.Logger
 }
 
 // Driver implements core.Driver.
@@ -44,6 +47,7 @@ type Driver struct {
 	ctx  context.Context
 
 	change  sync.Mutex // held while a role starts or stops; taken before mu
+	radio   sync.Mutex // held while the driver works out and claims what it uses the radio for; taken before mu
 	scanner sync.Mutex // one scan at a time
 
 	mu        sync.Mutex
@@ -51,6 +55,7 @@ type Driver struct {
 	device    *device
 	client    *client
 	connected map[dbus.ObjectPath]bool // devices BlueZ reports connected
+	starting  map[string]int           // scans, connections and device starts that run, for the radio
 }
 
 // New returns the driver.
@@ -61,7 +66,7 @@ func New(opts Options) *Driver {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	return &Driver{opts: opts, connected: map[dbus.ObjectPath]bool{}}
+	return &Driver{opts: opts, connected: map[dbus.ObjectPath]bool{}, starting: map[string]int{}}
 }
 
 // Name implements core.Driver.
@@ -272,6 +277,7 @@ func (d *Driver) Safe(context.Context) error {
 	defer d.change.Unlock()
 	d.stopDevice("safe_state")
 	d.stopClient("safe_state")
+	defer d.settleRadio()
 	d.mu.Lock()
 	conn := d.conn
 	d.mu.Unlock()
@@ -412,6 +418,78 @@ func (d *Driver) bluezGone() {
 	}
 	d.stopDevice("bluez_stopped")
 	d.stopClient("bluez_stopped")
+}
+
+// radioWhy says why the radio cannot be shared, in a refusal.
+const radioWhy = "the Pi's WiFi and Bluetooth share one radio"
+
+// useRadio claims the shared radio before Bluetooth LE starts something: a scan, a connection ("client") or the device
+// role ("device"), as what says. The returned function ends that start, whether it worked or not; the radio stays
+// claimed while any start runs or a role is left, and is freed when nothing is.
+func (d *Driver) useRadio(what string) (done func(), err error) {
+	if d.opts.OwnRadio {
+		return func() {}, nil
+	}
+	d.radio.Lock()
+	defer d.radio.Unlock()
+	d.mu.Lock()
+	d.starting[what]++
+	d.mu.Unlock()
+	if err := d.claimRadio(); err != nil {
+		d.mu.Lock()
+		d.starting[what]--
+		d.mu.Unlock()
+		return nil, err
+	}
+	return func() {
+		d.radio.Lock()
+		defer d.radio.Unlock()
+		d.mu.Lock()
+		d.starting[what]--
+		d.mu.Unlock()
+		_ = d.claimRadio()
+	}, nil
+}
+
+// settleRadio claims the radio for what Bluetooth LE still does, and frees it when that is nothing. A role that ends
+// calls it after the role is gone.
+func (d *Driver) settleRadio() {
+	if d.opts.OwnRadio {
+		return
+	}
+	d.radio.Lock()
+	defer d.radio.Unlock()
+	_ = d.claimRadio()
+}
+
+// claimRadio claims the radio for what Bluetooth LE does now, or frees it when that is nothing. Called with radio held,
+// so that what it reads and what it claims are the same. Only a new start can be refused: while anything runs, the
+// driver holds the radio already and a claim only updates what for.
+func (d *Driver) claimRadio() error {
+	use, free := d.radioUse()
+	if use == "" {
+		d.core.Unclaim("radio", "ble")
+		return nil
+	}
+	return d.core.Claim(core.Claim{Resource: "radio", Driver: "ble", Use: use, Free: free, Why: radioWhy})
+}
+
+// radioUse says what Bluetooth LE uses the radio for now, and the operations that end it; empty for nothing. A scan
+// ends by itself, so it names no operation.
+func (d *Driver) radioUse() (use, free string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var uses, frees []string
+	if d.device != nil || d.starting["device"] > 0 {
+		uses, frees = append(uses, "device"), append(frees, "ble.device-stop")
+	}
+	if d.client != nil || d.starting["client"] > 0 {
+		uses, frees = append(uses, "client"), append(frees, "ble.disconnect")
+	}
+	if d.starting["scan"] > 0 {
+		uses = append(uses, "scan")
+	}
+	return strings.Join(uses, " and "), strings.Join(frees, " and ")
 }
 
 // Operations implements core.Driver.

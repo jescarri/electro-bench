@@ -80,12 +80,16 @@ func (d *Driver) join(ctx context.Context, _ *core.Call, in joinIn) (clientStatu
 	if mode != modeOff {
 		return clientStatus{}, refuse(mode, modeOff)
 	}
+	if err := d.claimRadio(modeClient); err != nil {
+		return clientStatus{}, err
+	}
 	st, err := d.startClient(ctx, in)
 	if err != nil {
 		if st != nil {
 			st.stop()
 		}
 		_ = d.restoreNetwork(context.WithoutCancel(ctx))
+		d.freeRadio()
 		return clientStatus{}, err
 	}
 	d.mu.Lock()

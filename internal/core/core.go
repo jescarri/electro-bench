@@ -85,7 +85,8 @@ type Core struct {
 	unsaved  map[string]JobInfo // ended jobs that the disk had no room for
 	stopping bool
 
-	capabilities []any // see Offer
+	capabilities []any            // see Offer
+	claims       map[string]Claim // by resource; see Claim
 }
 
 // New registers the drivers' operations next to the core's own.

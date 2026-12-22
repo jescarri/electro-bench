@@ -330,3 +330,34 @@ also needs the auto-reset circuit on the FTDI adapter.
     messages, 2,993 notifications).
   So N3 holds at a quarter and at half of what the line carries, and fails only when the line is full for 10 minutes. Whether N3 means a full line
   is for the spec.
+- **WiFi and Bluetooth LE are exclusive** (spec R35, decided by Jesus on 2026-12-22, ticket 14). The core keeps **claims**: a driver claims a
+  shared resource (`Core.Claim`, `Core.Unclaim`), and while another driver holds it the claim is refused with `<resource>_in_use`, naming the
+  holder, its use and the operation that frees it. The core does not know what the resource is. The WiFi driver claims `radio` in either mode and
+  while it scans; the Bluetooth LE driver claims it for a scan, a connection and the device role, and frees it when none is left. Each frees it
+  in its safe state. `jigd --ble-own-radio` (with `--ble-adapter`) is for an adapter with its own radio, which never claims it: the dongle in
+  `sdlc/inbox/bluetooth-dongle.md`. The tests use a fake driver that claims the radio (`jigtest.RadioUser`). The full run checks on the bench
+  that `ble scan` is refused while the access point runs, and `wifi scan` while the jig is a Bluetooth LE device. A scan holds the radio only
+  while it runs and has no operation that stops it, so a refusal because of a scan names the scan and says it ends by itself (retryable),
+  instead of naming an operation. The Bluetooth LE driver counts the scans, connections and device starts that run, and keeps the radio while any runs or a
+  role is left: a scan that ended during a connection had freed it (found by the verifier, `TestAScanEndingDuringAConnectionKeepsTheRadio`).
+  Working out what it uses the radio for and claiming it is one step under the driver's `radio` lock: two starts ending together had left the
+  radio claimed with nothing running, or freed it while a connection started (found by the second verifier). Its test,
+  `TestStartsEndingTogetherKeepTheRadioRight`, calls the driver's bookkeeping directly, not through the HTTP API, because requests cannot time a
+  race between the driver's own goroutines.
+- The test firmware's `ble-connect` gives the connection its time limit too, not the library's 5 s: from the Pi, with the WiFi off, setting up
+  a connection took up to 10 s (run `20261222T175333-a1ac1e76`: the board gave up at 5 s and the jig saw it connect 4 s later).
+- Evidence after the spec revision (2026-12-22, paused as above). On the jig at `1c68482` (the first radio commit): `make check-pi` passes,
+  N4 36.1 s; and the soak at 25 %:
+  WiFi and MQTT run `20261222T172844-da9eab55` and Bluetooth LE run `20261222T174056-3bf892ec`, 197,629 lines (13.8 MB) each, none lost,
+  damaged or out of order, with 599 MQTT messages and 2,994 notifications meanwhile. On the jig at `67fb368`, full runs `20261222T175811-c7b9edc2`, `…180145-43160c2e`,
+  `…180520-35c3006f` passed in a row, each with both radio refusals and no retry.
+- Final evidence, on the jig at `0f8c9d8` with the test firmware of `59aa877`: the Bluetooth Pi tests pass; unbinding the board's USB device during
+  a full run ends it with exit 2 and `port_unavailable` (run `20261222T182026-fd7e008d`); full runs `20261222T182714-9d5472f4`,
+  `…183049-5ec1f0f1`, `…183421-8451b055` passed in a row, each with both radio refusals. The last needed one retry of `ble connect`
+  (`le-connection-abort-by-local` with the WiFi off), which the skill tells agents to do; with the WiFi off it is rare, with the access point on
+  it was every time. Run `20261222T182302-d87acaea` before them failed as the board's fault: the test firmware aborted in `esp_netif` on
+  `ap-stop` right after the jig left its network; `ap-stop` no longer calls `WiFi.mode(WIFI_OFF)` after `softAPdisconnect(true)`, and the full
+  run waits 2 s between the two.
+- **N3 is measured at a quarter of the line** (spec N3 as revised), in two runs, one with WiFi and MQTT and one with Bluetooth LE: `make soak`
+  runs both with a rest of 60 s between them. The full run and the soak pause 3 s between steps (`PAUSE`), at Jesus's request: the Pi and the
+  board are low-power devices.

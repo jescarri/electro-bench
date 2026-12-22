@@ -214,6 +214,7 @@ func (d *Driver) off(ctx context.Context, why string) error {
 		st.stop()
 	}
 	err := d.restoreNetwork(ctx)
+	d.freeRadio()
 	if mode != modeOff {
 		d.event("off", map[string]any{"mode": mode, "why": why})
 	}
@@ -284,6 +285,20 @@ func (d *Driver) restoreNetwork(ctx context.Context) error {
 	}
 	return nil
 }
+
+// The Pi 4's WiFi and Bluetooth share one radio (R35). The WiFi claims it in either mode and while it scans; a Bluetooth
+// driver with a radio of its own never claims it.
+const radioWhy = "the Pi's WiFi and Bluetooth share one radio"
+
+func (d *Driver) claimRadio(use string) error {
+	free := "wifi.off"
+	if use == "scan" {
+		free = "" // it ends by itself
+	}
+	return d.core.Claim(core.Claim{Resource: "radio", Driver: "wifi", Use: use, Free: free, Why: radioWhy})
+}
+
+func (d *Driver) freeRadio() { d.core.Unclaim("radio", "wifi") }
 
 // refuse is the answer to a request that does not fit the current mode.
 func refuse(mode, want string) *core.Error {
