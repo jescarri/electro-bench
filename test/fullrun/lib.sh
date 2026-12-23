@@ -23,8 +23,16 @@ verdict() {
 	0) echo PASS ;;
 	2) echo "FAIL at $step (exit 2): a jig error" ;;
 	3) echo "FAIL at $step (exit 3): the board did not do what the step expects" ;;
-	*) echo "FAIL at $step (exit $1): this script or this machine failed, not the jig or the board" ;;
+	*) echo "FAIL at $step (exit $1): this script or this machine failed, or the record is incomplete" ;;
 	esac
+}
+# build_testfw <environment>: build the test firmware when its output is missing or older than its sources.
+build_testfw() {
+	local built=firmware/testfw/.pio/build/$1/idedata.json
+	[[ ! -f $built || -n $(find firmware/testfw/src firmware/testfw/platformio.ini -newer "$built" -print -quit) ]] || return 0
+	say "building the test firmware for $1"
+	(cd firmware/testfw && pio run -s -e "$1" && pio run -s -e "$1" -t idedata && touch ".pio/build/$1/idedata.json") >/dev/null ||
+		{ say "the test firmware does not build" >&2; exit 64; }
 }
 note() { notes+=("$*"); say "$*"; }
 

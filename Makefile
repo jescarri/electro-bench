@@ -13,6 +13,7 @@ check-scripts:
 	@set -e; for f in $(SCRIPTS); do bash -n "$$f"; done
 	@shellcheck -x $(OURS)
 	@python3 test/fullrun/recordcheck_test.py --quiet
+	@python3 test/fullrun/n3check_test.py --quiet
 	@echo "scripts: ok"
 
 # Covers formatting, go vet and the linters, for normal code and for the tests that run on the Pi.

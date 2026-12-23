@@ -45,18 +45,46 @@ class Record:
         # A board's serial line often sends a NUL when it starts, before the first text of the firmware.
         return next((d for d in self.all("serial", "line") if re.match(pattern, d["text"].lstrip("\0"))), None)
 
-    def bundle_of(self, boot):
-        """The bundle whose flash came last before the board printed this line, or None."""
-        line, bundle = self.said(boot), None
-        for d in self.all("core", "job_ended", operation="board.flash", state="succeeded"):
-            if line and d["result"]["position"] <= line["position"]:
-                bundle = d["result"]["bundle"]
-        return bundle if bundle in (self.run.get("bundles") or []) else None
+    def bundles_of(self, boot):
+        """The bundles after whose flash, and before the next one, the board printed this line."""
+        flashes = [d["result"] for d in self.all("core", "job_ended", operation="board.flash", state="succeeded")]
+        ends = [f["position"] for f in flashes[1:]] + [float("inf")]
+        lines = [d["position"] for d in self.all("serial", "line") if re.match(boot, d["text"].lstrip("\0"))]
+        found = {f["bundle"] for f, end in zip(flashes, ends) if any(f["position"] <= at < end for at in lines)}
+        return found & set(self.run.get("bundles") or [])
 
     def flashed(self, boot):
         """Whether this firmware was flashed and booted: its boot line follows a flash of a bundle that no earlier firmware had."""
-        earlier = {self.bundle_of(b) for b in BOOTS[: BOOTS.index(boot)]}
-        return self.bundle_of(boot) not in earlier | {None}
+        earlier = set().union(*(self.bundles_of(b) for b in BOOTS[: BOOTS.index(boot)]))
+        return bool(self.bundles_of(boot) - earlier)
+
+    def broker_restarted(self):
+        """The broker was started again, and then the board connected and messages went both ways."""
+        starts = [i for i, e in enumerate(self.events) if e["source"] == "mqtt" and e["type"] == "started"]
+        if len(starts) < 2:
+            return False
+        later = Record.__new__(Record)
+        later.run, later.events = self.run, self.events[starts[-1] :]
+        return (
+            later.all("mqtt", "client_connected", user="board")
+            and later.all("mqtt", "message", topic="testfw/state")
+            and later.said(r"mqtt message testfw/cmd ")
+        )
+
+    def errors(self):
+        """What failed or was refused in this run, except what the full run asks for. Another client's mistakes are not the run's."""
+        holder = next((d.get("holder", "") for d in self.all("core", "run_start")), "").split(" (")[0]
+        clients = {e.get("seq"): (e.get("data") or {}).get("client") for e in self.events if e["type"] == "operation"}
+        found = []
+        for d in self.all("core", "result", ok=False):
+            error = d.get("error") or {}
+            ours = clients.get(d.get("operation_seq"), holder) == holder
+            if ours and (d["operation"], error.get("code")) not in ASKED_FOR:
+                found.append(f"{d['operation']}: {error.get('code')}: {error.get('reason')}")
+        found += [f"{d['operation']}: refused: {d.get('code')}" for d in self.all("core", "refused", client=holder)]
+        found += [f"{d['operation']}: the job ended {d['state']}" for d in self.all("core", "job_ended") if d["state"] != "succeeded"]
+        found += [f"{d['driver']}: not in its safe state at {d.get('why')}" for d in self.all("core", "safe_state", safe=False)]
+        return found
 
     def booted(self):
         """After a reset, the log holds the boot ROM's first line, its reset reason and the firmware's own start."""
@@ -74,25 +102,29 @@ class Record:
 
 # What proves each action. Where the board can see the action, its own line counts too, not only what the jig says it did.
 ACTIONS = {
+    "upload": lambda r: r.observed("bundle.upload"),
     "flash": lambda r: r.flashed(BOOTS[0]),
     "reset": lambda r: r.observed("board.reset", mode="firmware"),
     "boot-log": Record.booted,
     "gpio-button": lambda r: r.observed("gpio.press") and r.said(r"gpio edge 25 to 0 ") and r.said(r"gpio edge 25 to 1 "),
     "gpio-sensor": lambda r: r.observed("gpio.sequence") and r.said(r"gpio edge 26 to 1 ") and r.said(r"gpio edge 26 to 0 "),
     "gpio-output": lambda r: r.all("gpio", "edge", line="status") and r.observed("gpio.wait", seen=True),
-    "access-point": lambda r: r.all("wifi", "access_point_started") and r.all("wifi", "address"),
+    "access-point": lambda r: r.all("wifi", "access_point_started") and r.all("wifi", "address") and r.said(r"wifi joined "),
     "no-internet": lambda r: r.said(r"dns \S+ failed") and r.said(r"tcp-try \S+ \d+ failed"),
-    "internet": lambda r: r.observed("wifi.internet", internet=True) and r.said(r"dns \S+ \d+\.\d+\.\d+\.\d+"),
-    "mqtt-from-board": lambda r: r.all("mqtt", "message", topic="testfw/state"),
-    "mqtt-to-board": lambda r: r.said(r"mqtt message testfw/cmd "),
-    "mqtt-broker-restart": lambda r: len(r.all("mqtt", "started")) > 1 and len(r.all("mqtt", "client_connected", user="board")) > 1,
+    "internet": lambda r: r.observed("wifi.internet", internet=True)
+    and r.said(r"dns \S+ \d+\.\d+\.\d+\.\d+")
+    and r.said(r"tcp-try \S+ \d+ connected"),
+    "mqtt-from-board": lambda r: r.all("mqtt", "message", topic="testfw/state", payload="before"),
+    "mqtt-to-board": lambda r: r.said(r"mqtt message testfw/cmd text before-cmd"),
+    "mqtt-broker-restart": Record.broker_restarted,
     "client-mode": lambda r: r.all("wifi", "joined_network"),
-    "http": lambda r: r.observed("wifi.http", status=200),
+    "http": lambda r: r.observed("wifi.http", status=200) and r.observed("wifi.http", status=303) and r.said(r"web setting "),
     "web-proxy": lambda r: r.all("wifi", "proxy_request", status=200),
     "ble-jig-as-device": lambda r: r.all("ble", "connected", role="device")
     and r.all("ble", "read")
     and r.all("ble", "write")
     and r.all("ble", "notified", sent=True)
+    and r.said(r"ble read ")
     and r.said(r"ble notify "),
     "ble-jig-as-client": lambda r: r.observed("ble.connect")
     and r.observed("ble.read")
@@ -119,12 +151,10 @@ def main():
     wanted = {name: proof for name, proof in ACTIONS.items() if not name.startswith(prefixes)} if prefixes else ACTIONS
     shown = [name for name, proof in wanted.items() if proof(record)]
     missing = [name for name in wanted if name not in shown]
-    errors = []
-    for d in record.all("core", "result", ok=False):
-        error = d.get("error") or {}
-        if (d["operation"], error.get("code")) not in ASKED_FOR:
-            errors.append(f"{d['operation']}: {error.get('code')}: {error.get('reason')}")
-    print(json.dumps({"run": record.run.get("run"), "shown": shown, "missing": missing, "errors": errors, "skipped": skipped}, indent=1))
+    errors = record.errors()
+    # More than one means that the link dropped and the board connected again by itself.
+    links = len(record.all("ble", "connected", role="device"))
+    print(json.dumps({"run": record.run.get("run"), "shown": shown, "missing": missing, "errors": errors, "skipped": skipped, "ble_links_of_the_board": links}, indent=1))
     return 1 if missing or errors else 0
 
 

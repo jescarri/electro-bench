@@ -70,7 +70,14 @@ status=$(op board status)
 chip=$(field observed.chip <<<"$status")
 own=$(field observed.baud <<<"$status") # the board's own speed: 74880 on an ESP8266
 
+lines=$(op gpio status)
+if grep -q '"line":"button"' <<<"$lines" && grep -q '"line":"sensor"' <<<"$lines" && grep -q '"line":"status"' <<<"$lines"; then
+	((seconds >= 20)) || { say "with GPIO active the stream takes 20 seconds or more, not $seconds" >&2; exit 64; }
+	gpio=yes
+fi
+
 begin flash
+build_testfw "d1_mini_$chip"
 bundle=$(get observed.bundle bundle upload firmware/testfw --env "d1_mini_$chip")
 job=$(op board flash --bundle "$bundle" --wait)
 [[ $(field observed.state <<<"$job") == succeeded ]] || jig_error "the flash ended $(field observed.state <<<"$job")"
@@ -92,10 +99,8 @@ else
 	asksecret "mqtt-start $(field observed.groups.2 <<<"$joined") 1883 board" "$board_pass" 'mqtt connected' 15000 >/dev/null
 fi
 
-lines=$(op gpio status)
-if grep -q '"line":"button"' <<<"$lines" && grep -q '"line":"sensor"' <<<"$lines" && grep -q '"line":"status"' <<<"$lines"; then
+if [[ -n $gpio ]]; then
 	begin gpio
-	gpio=yes
 	ask 'gpio-pull 25 up' 'gpio pull 25 up' >/dev/null
 	ask 'gpio-drive low' 'gpio drive low' >/dev/null
 	# While it watches, the firmware prints the edges it sees between the numbered lines, and switches its output during the stream.

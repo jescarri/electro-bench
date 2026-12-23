@@ -104,7 +104,8 @@ Old runs and bundles are deleted, oldest first, above 5 GB. Passwords and tokens
 `make check-pi` runs the tests on the real Pi and board; `make check-browser` drives the board's pages with headless Chromium through
 the web proxy. They reset and flash the board: one person or agent at a time.
 
-`make fullrun` (`BOARD=<id>`, default `d1-mini-esp32`) runs every action through the CLI alone: upload, flash, reset and boot
+`make fullrun` (`BOARD=<id>`, default `d1-mini-esp32`; `jig board status` names the connected one, and the same goes for the commands
+below) runs every action through the CLI alone: upload, flash, reset and boot
 log, the GPIO lines when the bench config has them, the access point with and without internet, MQTT with a broker restart, the jig on the board's WiFi with HTTP and the web proxy,
 Bluetooth LE in both roles, and an ESP-IDF and an Arduino sample. It stops at the first failure and says whether the jig or the board
 failed (exit 2 or 3; any other code means the script or this machine failed, or the saved record does not show every action: see

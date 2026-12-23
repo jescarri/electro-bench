@@ -5,13 +5,14 @@ in order, whole, with a matching CRC-32. Also counts what WiFi, MQTT, Bluetooth 
     n3check.py [--gpio] <record.tar.gz>
 
 Prints one JSON object; exit code 0 when no line is missing or damaged, 1 otherwise. With --gpio, the board must also have seen
-every change the jig made on a line during the stream, and the jig the board's output changing.
+every change the jig made on a line during the stream, and the jig the board's output changing about five times a second.
 """
 import json
 import re
 import sys
 import tarfile
 import zlib
+from datetime import datetime
 
 LINE = re.compile(rb"^N3 (\d{8}) ([0-9A-Za-z]{48}) ([0-9a-f]{8})$")
 DONE = re.compile(rb"^stream done (\d+)$")
@@ -47,6 +48,8 @@ def main(path, need_gpio):
     for l in lines[first:done]:
         m = LINE.match(l)
         if not m:
+            if GPIO_EDGE.match(l):
+                continue
             (damaged if l.startswith(b"N3 ") else other).append(l[:100].decode("latin-1"))
             continue
         n = int(m.group(1))
@@ -62,7 +65,7 @@ def main(path, need_gpio):
 
     # What the other features did while the stream ran, between its first line and its end.
     begin_at = end_at = None
-    mqtt = ble = gpio_set = gpio_status = 0
+    mqtt = ble = gpio_set = gpio_status = gpio_lost = 0
     # The board prints its edges between the numbered lines, so they are in the serial log between the first line and the end.
     gpio_seen = sum(1 for l in lines[first:done] if GPIO_EDGE.match(l))
     for raw in timeline:
@@ -83,6 +86,13 @@ def main(path, need_gpio):
                 gpio_set += 1
             elif e["source"] == "gpio" and e["type"] == "edge" and d.get("line") == "status":
                 gpio_status += 1
+            elif e["source"] == "gpio" and e["type"] in ("edges_lost", "edges_skipped"):
+                gpio_lost += d.get("count", 1)
+
+    # The firmware switches IO27 every 200 ms, or a little later when a line is being sent. One in ten may be missing for that.
+    expected = 0
+    if begin_at and end_at:
+        expected = round((datetime.fromisoformat(end_at) - datetime.fromisoformat(begin_at)).total_seconds() * 5)
 
     report.update(
         lines_sent=sent,
@@ -101,10 +111,12 @@ def main(path, need_gpio):
         gpio_changes_by_the_jig=gpio_set,
         gpio_changes_the_board_saw=gpio_seen,
         gpio_edges_of_the_board=gpio_status,
+        gpio_edges_expected_of_the_board=expected,
+        gpio_edges_lost_by_the_jig=gpio_lost,
     )
     print(json.dumps(report, indent=1))
     whole = good == sent and not damaged and out_of_order == 0
-    gpio_ok = gpio_set > 0 and gpio_seen == gpio_set and gpio_status > 0
+    gpio_ok = gpio_set > 0 and gpio_seen == gpio_set and gpio_status > 0 and gpio_status >= 0.9 * expected and gpio_lost == 0
     return 0 if whole and (gpio_ok or not need_gpio) else 1
 
 

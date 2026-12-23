@@ -49,9 +49,13 @@ finish() {
 	((status != 0)) || done_steps+=("$step")
 	if ! "$jig" run record "$run" -o "$out/record.tar.gz" >/dev/null 2>&1; then
 		say "the record of run $run could not be downloaded; it is kept on the Pi" >&2
-		if ((status == 0)); then status=2 step=record; fi
+		if ((status == 0)); then
+			status=2 step=record
+			say "$(verdict 2)" >&2
+		fi
 	elif ! python3 test/fullrun/recordcheck.py "$out/record.tar.gz" --without "$without" >"$out/check.json" && ((status == 0)); then
 		status=1 step="record-check (see check.json)"
+		say "$(verdict 1)" >&2
 		cat "$out/check.json" >&2
 	fi
 	{
@@ -77,10 +81,7 @@ case $chip in esp8266 | esp32s2 | esp32p4) bluetooth=false ;; *) bluetooth=true 
 # --- Upload and flash the test firmware, and read its boot ---------------------------------------------------------------
 begin upload
 env=d1_mini_$chip
-if [[ ! -f firmware/testfw/.pio/build/$env/idedata.json ]]; then
-	say "building the test firmware for $env"
-	(cd firmware/testfw && pio run -s -e "$env" && pio run -s -e "$env" -t idedata) >/dev/null || { say "the test firmware does not build" >&2; exit 64; }
-fi
+build_testfw "$env"
 bundle=$(get observed.bundle bundle upload firmware/testfw --env "$env")
 
 begin flash

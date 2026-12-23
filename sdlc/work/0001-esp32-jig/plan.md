@@ -391,3 +391,10 @@ also needs the auto-reset circuit on the FTDI adapter.
   attempt, from `20261223T155523-6a07e0ae` to `20261223T162106-a92196df`, 158 to 163 s each. N3 with GPIO: runs `20261223T162353-8eac9a40`
   (WiFi and MQTT) and `20261223T163608-ba01497d` (Bluetooth LE), 197,629 lines each, none lost or damaged, with 5,840 GPIO changes by the jig, all seen by
   the board, and 2,993 edges of the board.
+- **The board's Bluetooth link dropped in 2 of the 10 runs** (ticket 16, found by the verifier), in `ble-jig-as-device`: about 90 ms after connecting, once in
+  `20261223T155815-c5dc0b05` and twice in `20261223T160943-b75b7c75`, and it was back 10 to 20 ms later. Neither the script nor the test firmware connects again,
+  so it is probably the board's BLE library; that is not proven. The runs count: no operation failed. `check.json` now shows it as `ble_links_of_the_board` above 1.
+- After the review of ticket 16, `recordcheck.py` also wants the board's own lines for joining, internet, the web setting and MQTT after the broker restart, and
+  fails on failed jobs, refusals and a safe state that was not reached, but not on another client's mistakes. `n3check.py --gpio` also wants 90 % of the switches of IO27
+  that its 200 ms clock allows, and no edges lost by the jig. The full run and the soak build the test firmware again when a source is newer. The ten runs and the two soaks
+  pass the stricter checks, and so did a full run on the final scripts (`20261223T165324-25e339a5`).
