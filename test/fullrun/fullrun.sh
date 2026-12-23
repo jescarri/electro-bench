@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The full run (ticket 14): every action of the jig, on one board, from this machine, through the CLI only, with
-# nobody at the bench. It stops at the first failure and keeps the run's record either way.
+# nobody at the bench. It stops at the first failure and keeps the run's record either way. Nothing is retried: a jig error ends
+# the run. At the end recordcheck.py reads the record, and a run whose record does not show every action has not passed.
 #
 #   fullrun.sh <board ID>
 #
@@ -11,7 +12,8 @@
 # It pauses PAUSE seconds (default 3) between steps: the Pi and the board are low-power devices. WiFi and Bluetooth LE run one after the other, never at once (R35).
 #
 # Exit codes: 0 every step passed; 2 the jig failed or refused (a jig error, never the board's fault); 3 the board did not do what
-# the step expects; 64 wrong use; any other, such as 1, this script or this machine failed. The record and summary.txt are in test/fullrun/out/<run>/.
+# the step expects; 64 wrong use; any other, such as 1, this script or this machine failed, or the record lacks an action (check.json says which). The record,
+# check.json and summary.txt are in test/fullrun/out/<run>/.
 set -euo pipefail
 shopt -s inherit_errexit # a failure inside $(...) ends that subshell, and the assignment then ends the run
 board=${1:?use: fullrun.sh <board ID>}
@@ -22,6 +24,7 @@ jig=$root/bin/jig
 
 step=start run="" out="" testfw=false
 declare -a done_steps=()
+without="" # what this board or its wiring does not have, for recordcheck.py
 started=$(date +%s)
 
 # shellcheck source=test/fullrun/lib.sh
@@ -38,20 +41,30 @@ begin() {
 
 finish() {
 	local status=$?
+	rm -f "$retries"
 	[[ -n $run ]] || exit "$status"
 	"$jig" hold release >/dev/null 2>&1 || true
 	out=$root/test/fullrun/out/$run
 	mkdir -p "$out"
-	"$jig" run record "$run" -o "$out/record.tar.gz" >/dev/null 2>&1 || say "the record of run $run could not be downloaded; it is kept on the Pi" >&2
 	((status != 0)) || done_steps+=("$step")
+	if ! "$jig" run record "$run" -o "$out/record.tar.gz" >/dev/null 2>&1; then
+		say "the record of run $run could not be downloaded; it is kept on the Pi" >&2
+		if ((status == 0)); then
+			status=2 step=record
+			say "$(verdict 2)" >&2
+		fi
+	elif ! python3 test/fullrun/recordcheck.py "$out/record.tar.gz" --without "$without" >"$out/check.json" && ((status == 0)); then
+		status=1 step="record-check (see check.json)"
+		say "$(verdict 1)" >&2
+		cat "$out/check.json" >&2
+	fi
 	{
 		echo "run $run on $board: $(verdict "$status")"
 		echo "took $(($(date +%s) - started)) s"
 		echo "steps passed: ${done_steps[*]}"
 		for n in "${notes[@]}"; do echo "$n"; done
-		cat "$retries"
-		rm -f "$retries"
 	} >"$out/summary.txt"
+	((status != 0)) || say "PASS: every step on $board, and the record shows every action"
 	say "record and summary in $out"
 	exit "$status"
 }
@@ -68,10 +81,7 @@ case $chip in esp8266 | esp32s2 | esp32p4) bluetooth=false ;; *) bluetooth=true 
 # --- Upload and flash the test firmware, and read its boot ---------------------------------------------------------------
 begin upload
 env=d1_mini_$chip
-if [[ ! -f firmware/testfw/.pio/build/$env/idedata.json ]]; then
-	say "building the test firmware for $env"
-	(cd firmware/testfw && pio run -s -e "$env" && pio run -s -e "$env" -t idedata) >/dev/null || { say "the test firmware does not build" >&2; exit 64; }
-fi
+build_testfw "$env"
 bundle=$(get observed.bundle bundle upload firmware/testfw --env "$env")
 
 begin flash
@@ -115,6 +125,7 @@ if grep -q '"line":"button"' <<<"$gpio" && grep -q '"line":"sensor"' <<<"$gpio" 
 	[[ $(field observed.seen <<<"$edge") == true ]] || board_error "the jig saw no edge on status"
 	ask 'gpio-pull 27 none' 'gpio pull 27 none' >/dev/null
 else
+	without+=,gpio
 	note "gpio: skipped, the bench config has no button, sensor and status lines for $board"
 fi
 
@@ -245,7 +256,7 @@ if $bluetooth; then
 	waitfor "$pos" 'testfw ready' 15000 "boot before serving" >/dev/null
 	serving=$(ask 'ble-serve a' 'ble serving a as ([0-9a-f:]{17})' 10000)
 	addr=$(field observed.groups.0 <<<"$serving")
-	retried ble connect --address "$addr" --timeout-ms 20000 >/dev/null
+	op ble connect --address "$addr" --timeout-ms 20000 >/dev/null
 	chr() { echo "e1ec7b00-0000-4000-8000-0000000000$1"; }
 	counter=$(get observed.value_hex ble read --characteristic "$(chr 02)")
 	[[ $counter == "$(printf 'counter 1' | od -An -tx1 | tr -d ' \n')" ]] || board_error "the counter reads $counter, not 'counter 1'"
@@ -259,6 +270,7 @@ if $bluetooth; then
 		board_error "no notification 0a0b: $got"
 	op ble disconnect >/dev/null
 else
+	without+=,ble
 	note "ble: skipped, $chip has no Bluetooth"
 fi
 
@@ -293,7 +305,6 @@ if [[ $chip == esp32 ]]; then
 	sample esp-idf $samples/idf_sample $samples/idf_sample/build 'fullrun idf sample up'
 	sample arduino $samples/arduino_sample $samples/arduino_sample/build/esp32.esp32.d1_mini32 'fullrun arduino sample up'
 else
+	without+=,samples
 	note "samples: skipped, only built for the esp32 so far"
 fi
-
-say "PASS: every step on $board"

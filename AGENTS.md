@@ -10,7 +10,7 @@ An ESP32 AI harness for autonomous hardware development, bridging the physical w
 - Build the test firmware for both boards: `cd firmware/testfw && pio run && pio run -t idedata`. Building one environment again
   deletes its `idedata.json`: run `-t idedata` for it again, or `make check-pi` stops.
 - Tests on the real Pi and board: `make check-pi`, or some of them: `deploy/check-pi.sh <pi> -test.run Bluetooth`; every action through the
-  CLI: `make fullrun`; the serial line under load: `make soak`. They reset and flash
+  CLI: `make fullrun`, 10 times in a row: `make fullruns`; the serial line under load: `make soak`. They reset and flash
   the board, so one person or agent at a time. A browser through the web proxy: `make check-browser`.
 - After changing an operation: `make reference` writes `docs/reference.md` again; `make check` fails until it matches.
 - Driving the jig by hand, as an agent does: `skills/jig/SKILL.md`. Bench tasks (tokens, bench config, freeing the jig): `docs/bench-guide.md`.

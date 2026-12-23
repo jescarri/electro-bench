@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The serial line under load (N3, ticket 14): the test firmware streams numbered lines with a CRC-32 at 921,600 baud, at a share of
 # what the line carries, while one radio feature is active: on the jig's access point publishing over MQTT (wifi), or notifying the
-# jig over Bluetooth LE (ble). The two cannot run at once on the Pi 4 (R35), so each is a run of its own. Afterwards n3check.py reads
-# the run's record and counts every missing or damaged line.
+# jig over Bluetooth LE (ble). The two cannot run at once on the Pi 4 (R35), so each is a run of its own. When the bench config has the
+# board's GPIO lines, the jig also presses the button and plays the sensor all the time, and the board switches its output (ticket 16).
+# Afterwards n3check.py reads the run's record and counts every missing or damaged line, and the edges both sides saw.
 #
 #   soak.sh <board ID> [seconds, default 600] [percent of what the line carries, default 25] [wifi or ble, default wifi]
 #
@@ -21,7 +22,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 jig=$root/bin/jig
 [[ -x $jig ]] || { echo "soak: no bin/jig; run make build" >&2; exit 64; }
-step=start run=""
+step=start run="" gpio=""
 # shellcheck source=test/fullrun/lib.sh
 . test/fullrun/lib.sh
 
@@ -40,10 +41,10 @@ finish() {
 	local out=$root/test/fullrun/out/$run
 	mkdir -p "$out"
 	if "$jig" run record "$run" -o "$out/record.tar.gz" >/dev/null 2>&1; then
-		if python3 test/fullrun/n3check.py "$out/record.tar.gz" >"$out/n3.json"; then
+		if python3 test/fullrun/n3check.py ${gpio:+--gpio} "$out/record.tar.gz" >"$out/n3.json"; then
 			say "N3: no line lost or damaged"
 		else
-			say "N3: lines lost or damaged, or no stream" >&2
+			say "N3: lines lost or damaged, no stream, or GPIO edges missing" >&2
 			if ((status == 0)); then status=3 step="n3-check (see n3.json)"; fi
 		fi
 		cat "$out/n3.json"
@@ -52,7 +53,7 @@ finish() {
 		((status != 0)) || status=2
 	fi
 	{
-		echo "soak run $run on $board, $seconds s at 921600 baud, paced at $pace%, with $radio: $(verdict "$status")"
+		echo "soak run $run on $board, $seconds s at 921600 baud, paced at $pace%, with $radio${gpio:+ and GPIO}: $(verdict "$status")"
 		for n in "${notes[@]}"; do echo "$n"; done
 		cat "$retries"
 		rm -f "$retries"
@@ -69,7 +70,14 @@ status=$(op board status)
 chip=$(field observed.chip <<<"$status")
 own=$(field observed.baud <<<"$status") # the board's own speed: 74880 on an ESP8266
 
+lines=$(op gpio status)
+if grep -q '"line":"button"' <<<"$lines" && grep -q '"line":"sensor"' <<<"$lines" && grep -q '"line":"status"' <<<"$lines"; then
+	((seconds >= 20)) || { say "with GPIO active the stream takes 20 seconds or more, not $seconds" >&2; exit 64; }
+	gpio=yes
+fi
+
 begin flash
+build_testfw "d1_mini_$chip"
 bundle=$(get observed.bundle bundle upload firmware/testfw --env "d1_mini_$chip")
 job=$(op board flash --bundle "$bundle" --wait)
 [[ $(field observed.state <<<"$job") == succeeded ]] || jig_error "the flash ended $(field observed.state <<<"$job")"
@@ -91,6 +99,16 @@ else
 	asksecret "mqtt-start $(field observed.groups.2 <<<"$joined") 1883 board" "$board_pass" 'mqtt connected' 15000 >/dev/null
 fi
 
+if [[ -n $gpio ]]; then
+	begin gpio
+	ask 'gpio-pull 25 up' 'gpio pull 25 up' >/dev/null
+	ask 'gpio-drive low' 'gpio drive low' >/dev/null
+	# While it watches, the firmware prints the edges it sees between the numbered lines, and switches its output during the stream.
+	ask 'gpio-watch on' 'gpio watch on' >/dev/null
+else
+	note "gpio: not active, the bench config has no button, sensor and status lines for $board"
+fi
+
 begin baud
 ask 'baud 921600' 'baud 921600' >/dev/null
 op serial baud --baud 921600 >/dev/null
@@ -99,6 +117,15 @@ ask 'echo at 921600' '(?m)^at 921600' >/dev/null
 begin stream
 pos=$(get observed.position serial write --text "stream $seconds $pace" --newline)
 deadline=$(($(date +%s) + seconds + 60))
+if [[ -n $gpio ]]; then
+	# 8 s of presses and sensor changes, 100 ms apart, again and again until shortly before the stream ends.
+	steps=$(python3 -c 'import json
+one = [("button", "active"), ("sensor", "active"), ("button", "inactive"), ("sensor", "inactive")]
+print(json.dumps([{"line": l, "state": s, "ms": 100} for l, s in one * 20]))')
+	while (($(date +%s) + 10 < deadline - 60)); do
+		op gpio sequence --steps "$steps" >/dev/null
+	done
+fi
 while :; do
 	# Several shorter waits, so that the hold sees an operation now and then.
 	answer=$(op serial wait --from "$pos" --pattern 'stream done (\d+)' --timeout-ms 240000)
@@ -108,6 +135,7 @@ done
 note "stream: the board says it sent $(field observed.groups.0 <<<"$answer") lines"
 
 begin baud-back
+if [[ -n $gpio ]]; then ask 'gpio-watch off' 'gpio watch off' >/dev/null; fi
 ask "baud $own" "baud $own" >/dev/null
 op serial baud --baud 0 >/dev/null
 ask 'echo back' '(?m)^back' >/dev/null

@@ -379,3 +379,22 @@ also needs the auto-reset circuit on the FTDI adapter.
   100 ms were at most 1.07 ms off by both clocks, and 40 steps of a sequence at most 0.63 ms (N2). The service killed during a press comes back
   with idle lines. Full run `20261222T232012-39145399` passed every step, GPIO included.
 - The full run skips GPIO, with a line in its summary, when the bench config has no `button`, `sensor` and `status` for the board.
+- **Every full run's record is checked** (ticket 16) by `test/fullrun/recordcheck.py`: each action of the intent must be on the timeline, proven by the
+  board's own line where the board can see it, and no operation may have failed except the refusals the run asks for. `fullrun.sh` runs it at the end and does
+  not pass without it. Its test, `recordcheck_test.py`, is part of `make check`. `make fullruns` (`test/fullrun/repeat.sh`) repeats the full run, stops
+  at the first failure, and does not count a run that left a part out, such as GPIO on a board without wires.
+- **The full run no longer retries `ble connect`** (ticket 16): the ticket forbids hiding a failure, and a retried jig error did. The soak still does,
+  because it measures the serial line, and lists the retry in its summary.
+- **The soak keeps GPIO active** (ticket 16) in both radio phases when the board is wired: the jig changes the button or the sensor every 100 ms, the board
+  switches IO27 five times a second and prints each edge it sees. `n3check.py --gpio` fails unless the board saw every change and the jig saw IO27.
+- Evidence for ticket 16 (2026-12-23), on the jig at `4063c74` with `d1-mini-esp32-2`, the board of ticket 15: 10 full runs in a row passed, at the first
+  attempt, from `20261223T155523-6a07e0ae` to `20261223T162106-a92196df`, 158 to 163 s each. N3 with GPIO: runs `20261223T162353-8eac9a40`
+  (WiFi and MQTT) and `20261223T163608-ba01497d` (Bluetooth LE), 197,629 lines each, none lost or damaged, with 5,840 GPIO changes by the jig, all seen by
+  the board, and 2,993 edges of the board.
+- **The board's Bluetooth link dropped in 2 of the 10 runs** (ticket 16, found by the verifier), in `ble-jig-as-device`: about 90 ms after connecting, once in
+  `20261223T155815-c5dc0b05` and twice in `20261223T160943-b75b7c75`, and it was back 10 to 20 ms later. Neither the script nor the test firmware connects again,
+  so it is probably the board's BLE library; that is not proven. The runs count: no operation failed. `check.json` now shows it as `ble_links_of_the_board` above 1.
+- After the review of ticket 16, `recordcheck.py` also wants the board's own lines for joining, internet, the web setting and MQTT after the broker restart, and
+  fails on failed jobs, refusals and a safe state that was not reached, but not on another client's mistakes. `n3check.py --gpio` also wants 90 % of the switches of IO27
+  that its 200 ms clock allows, and no edges lost by the jig. The full run and the soak build the test firmware again when a source is newer. The ten runs and the two soaks
+  pass the stricter checks, and so did a full run on the final scripts (`20261223T165324-25e339a5`).
