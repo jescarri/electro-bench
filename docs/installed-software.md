@@ -1,24 +1,22 @@
 # Installed software
 
-Everything this project installed on the development machine and the Pi, and how to remove it.
+Everything this project installed on the development machine, on Jesus's workstation and on the Pi, and how to remove it.
+Compared with what is on the development machine and the Pi on 2026-12-23 (`0001-esp32-jig`, ticket 16).
 
 ## Development machine
 
 | Name | Version | Source | Why | What it changed | Remove |
 | --- | --- | --- | --- | --- | --- |
 | Python (uv-managed) | 3.12 | `uv python install 3.12` | ESP-IDF and PlatformIO run on it | `~/.local/share/uv/python/`, `~/.local/bin/python3.12` | `uv python uninstall 3.12` |
-| PlatformIO Core | 6.2.0 | PyPI, `uv tool install` | Builds the test firmware; saved build output (ticket 04) | `~/.local/bin/{pio,platformio,piodebuggdb}`, `~/.platformio/` (platforms espressif32 and espressif8266 with their toolchains) | `uv tool uninstall platformio`, delete `~/.platformio` |
+| PlatformIO Core | 6.2.0 | PyPI, `uv tool install` | Builds the test firmware; saved build output (ticket 04) | `~/.local/bin/{pio,platformio,piodebuggdb}`, `~/.platformio/` (platforms espressif32 9.0.0 and espressif8266 4.2.1 with their toolchains; 7 GB) | `uv tool uninstall platformio`, delete `~/.platformio` |
 | ESP-IDF | 5.5.7 | github.com/espressif/esp-idf, tag `v5.5.7` | Saved build output (ticket 04) | `~/esp/esp-idf/`, `~/.espressif/` (compilers, cmake, ninja, Python environment) | delete both folders |
-| arduino-cli | 1.6.1 | GitHub release, checksum verified | Saved build output (ticket 04) | `~/.local/bin/arduino-cli`, `~/.arduino15/` | delete both |
-| Arduino core for ESP32 | 4.0.0 | espressif.github.io board index | As above | `~/.arduino15/packages/esp32/` (9 GB) | `arduino-cli core uninstall esp32:esp32` |
-
-| mosquitto | 2.0.22-5build1 | Ubuntu, `apt-get install --no-install-recommends`, with `policy-rc.d` so that its service never started | The MQTT driver's tests run the real broker (ticket 10) | the package, user `mosquitto`; `mosquitto.service` disabled and masked | `sudo systemctl unmask mosquitto`, `sudo apt-get purge mosquitto` |
-| KiCad | 10.0.9~ubuntu24.04.1 | PPA `kicad/kicad-10.0-releases`; it was already on this machine | The add-on's schematic and `hardware/auto-reset/check.sh` (`0002-auto-reset-adapter`, ticket 03) | the package, its libraries, the PPA | `sudo apt-get remove kicad` |
-| ngspice | 42+ds-3build1 | Ubuntu, `apt install ngspice` | Simulates the auto-reset add-on, `hardware/auto-reset/sim/run.sh` (`0002-auto-reset-adapter`, ticket 02) | the package | `sudo apt-get remove ngspice` |
+| arduino-cli | 1.6.1 | GitHub release, checksum verified | Saved build output (ticket 04) | `~/.local/bin/arduino-cli`, `~/.arduino15/`, `~/.cache/arduino/` | delete them |
+| Arduino core for ESP32 | 4.0.0 | espressif.github.io board index | As above | `~/.arduino15/packages/esp32/` (7 GB) | `arduino-cli core uninstall esp32:esp32` |
+| mosquitto | 2.0.22-5build1 | Ubuntu, `apt-get install --no-install-recommends`, with `policy-rc.d` so that its service never started | The MQTT driver's tests run the real broker (ticket 10) | the package, with libmosquitto1, libwebsockets19t64, libcjson1 and libdlt3 as dependencies; user `mosquitto`; `mosquitto.service` disabled and masked | `sudo systemctl unmask mosquitto`, `sudo apt-get purge mosquitto`, `sudo apt-get autoremove` |
 | Playwright | 1.66.1 | npm, pinned in `test/browser/package.json` | Headless Chromium through the web proxy (ticket 09, `make check-browser`) | `test/browser/node_modules/` | delete it |
 | Test firmware libraries | `links2004/WebSockets` 2.6.1, `knolleary/PubSubClient` 2.8 | PlatformIO, pinned in `firmware/testfw/platformio.ini` | WebSocket page (ticket 09) and MQTT client (ticket 10) of the test firmware | `firmware/testfw/.pio/libdeps/` | delete it |
 | Chrome Headless Shell | 161.0.8219.4 (Playwright build 1260) | `npx playwright install chromium` | As above | `~/.cache/ms-playwright/` (also Playwright's full Chromium and ffmpeg, which it downloads with it) | delete it |
-| Libraries for Chromium | libatk1.0-0t64 2.60.4, libatk-bridge2.0-0t64 2.60.4, libatspi2.0-0t64 2.60.4, libxdamage1 1.1.7, libasound2t64 1.2.15.3 | Ubuntu, `apt-get install --no-install-recommends` | Chrome Headless Shell needs them | the packages | `sudo apt-get remove` them |
+| Libraries for Chromium | libatk1.0-0t64 2.60.4, libatk-bridge2.0-0t64 2.60.4, libatspi2.0-0t64 2.60.4, libxdamage1 1.1.7, libasound2t64 1.2.15.3 | Ubuntu, `apt-get install --no-install-recommends` | Chrome Headless Shell needs them | the packages, with at-spi2-common, libasound2-data and libxres1 as dependencies | `sudo apt-get remove` them, `sudo apt-get autoremove` |
 
 Ubuntu's AppArmor profile for mosquitto lets it read configuration only under `/etc/mosquitto`, so for the MQTT driver's tests, which keep their files in `/tmp/jig-mqtt-*`,
 this rule was added on 2026-12-21 (without it the tests fail with a message that names it):
@@ -28,8 +26,19 @@ file and run the second command again. The Pi has AppArmor off.
 The Bluetooth LE driver's tests run a private `dbus-daemon` with a fake BlueZ (ticket 11). Ubuntu has it already (package `dbus-daemon`,
 1.16.2), so nothing was installed for them.
 
+Go, golangci-lint, uv, shellcheck, npm and `gh` are used too, but were there before or were installed by Jesus.
+
 Apart from those packages and `/etc/apparmor.d/local/mosquitto`, no system package was installed and no system file was changed. `jig login` saves the jig's address and token in
 `~/.config/jig/config.json`.
+
+## Jesus's workstation
+
+Used for the hardware of `0002-auto-reset-adapter`. This table is from that work, not checked in ticket 16.
+
+| Name | Version | Source | Why | What it changed | Remove |
+| --- | --- | --- | --- | --- | --- |
+| KiCad | 10.0.9~ubuntu24.04.1 | PPA `kicad/kicad-10.0-releases`; it was already on this machine | The add-on's schematic and `hardware/auto-reset/check.sh` (`0002-auto-reset-adapter`, ticket 03) | the package, its libraries, the PPA | `sudo apt-get remove kicad` |
+| ngspice | 42+ds-3build1 | Ubuntu, `apt install ngspice` | Simulates the auto-reset add-on, `hardware/auto-reset/sim/run.sh` (`0002-auto-reset-adapter`, ticket 02) | the package | `sudo apt-get remove ngspice` |
 
 ## Raspberry Pi (`electrobench`)
 
@@ -39,13 +48,13 @@ Remove column from the bottom row up.
 | Name | Version | Source | Why | What it changed | Remove |
 | --- | --- | --- | --- | --- | --- |
 | hostapd | 2:2.10-24+rpt3+deb13u2 | Debian | The jig runs it as the access point (ticket 07) | the package; `hostapd.service` masked | `apt-get purge hostapd`, `systemctl unmask hostapd` |
-| mosquitto | 2.0.21-1 | Debian | The jig runs it as the MQTT broker (ticket 10) | the package, user `mosquitto`; `mosquitto.service` masked, so it never ran | `apt-get purge mosquitto`, `systemctl unmask mosquitto` |
+| mosquitto | 2.0.21-1 | Debian | The jig runs it as the MQTT broker (ticket 10) | the package, with libmosquitto1, libwebsockets19t64, libcjson1 and libdlt2 as dependencies; user `mosquitto`; `mosquitto.service` masked, so it never ran | `apt-get purge mosquitto`, `apt-get autoremove`, `systemctl unmask mosquitto` |
 | dnsmasq | | | The jig runs `dnsmasq-base` (already installed) for DHCP and DNS | `dnsmasq.service` masked (`/etc/systemd/system/dnsmasq.service` links to `/dev/null`), so a later `dnsmasq` package cannot start its own | `systemctl unmask dnsmasq` |
 | Radios | | | WiFi and Bluetooth for the drivers | both unblocked with `rfkill`; NetworkManager's saved WiFi state set to on (`nmcli radio wifi on`), because it blocks WiFi at boot otherwise | `nmcli radio wifi off`, `rfkill block bluetooth` |
 | WiFi country | CA | | Channels and power allowed in Canada | `/etc/modprobe.d/jig-wifi-country.conf` (`options cfg80211 ieee80211_regdom=CA`), and `iw reg set CA` until the next boot | delete the file and reboot |
 | NetworkManager | | | The jig runs WiFi on `wlan0` itself; `eth0` stays with NetworkManager | `/etc/NetworkManager/conf.d/90-jig.conf` (`unmanaged-devices=interface-name:wlan0`) | delete it, `nmcli general reload conf`, `nmcli device set wlan0 managed yes` |
-| Network rollback | | this repo | Undoes the NetworkManager change if SSH stops working during the install | `/opt/jig/net-rollback.sh`; while an install runs, `/var/lib/jig-install/` and the transient unit `jig-net-rollback.timer` | delete them |
-| jigd | this repo | `make deploy` | The jig's service, started on boot, restarted after a crash | `/opt/jig/jigd`, `/etc/systemd/system/jigd.service` (enabled), `/etc/jig/bench.yaml` (only when missing), `/var/lib/jig/` (tokens, bundles, runs) | `systemctl disable --now jigd`, delete the unit and the three folders |
+| Network rollback | | this repo | Undoes the NetworkManager change if SSH stops working during the install | `/opt/jig/net-rollback.sh`; `/var/lib/jig-install/` (empty except while an install runs); while an install runs, the transient unit `jig-net-rollback.timer` | delete them |
+| jigd | this repo | `make deploy` | The jig's service, started on boot, restarted after a crash | `/opt/jig/jigd`, `/etc/systemd/system/jigd.service` (enabled), `/etc/jig/bench.yaml` (only when missing), `/var/lib/jig/` (tokens, bundles, jobs, runs) | `systemctl disable --now jigd`, delete the unit and the three folders |
 | esptool | 5.7.0, arm64 | GitHub release, SHA-256 pinned in `deploy/fetch-esptool.sh` | Flashes the board (ticket 05) | `/opt/jig/esptool-5.7.0/`, link `/opt/jig/esptool`, `/opt/jig/fetch-esptool.sh` | delete them |
 
 Before ticket 06, `make deploy` put the unit in `/run/systemd/system/`; the install removes it.
