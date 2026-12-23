@@ -14,6 +14,7 @@ struct Edge {
 static QueueHandle_t edges;
 static volatile uint32_t lost = 0;
 static uint32_t last[40];
+static bool watching = false;
 
 static void IRAM_ATTR onEdge(void *arg) {
   uint8_t pin = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(arg));
@@ -64,8 +65,14 @@ static Command watch("gpio-watch", "<on|off>: print each edge on IO25 and IO26",
   }
   xQueueReset(edges);
   lost = 0;
+  watching = args == "on";
   Serial.printf("gpio watch %s\n", args == "on" ? "on" : "off");
 });
+
+// During a stream, IO27 changes on every tick, if gpio-drive made it an output before and the edges are watched.
+void gpioStreamTick(uint32_t tick) {
+  if (watching) digitalWrite(status, tick & 1);
+}
 
 static Loop report([] {
   Edge e;

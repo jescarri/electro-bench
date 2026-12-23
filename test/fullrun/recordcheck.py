@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Check a full run's record: it must show every action of the intent, as the jig and the board saw it, and no jig error.
+
+    recordcheck.py <record.tar.gz> [--without gpio,ble,samples]
+
+--without names what the board or its wiring does not have; it is listed as skipped. Prints one JSON object; exit code 0 when
+every action is there and no operation failed, 1 otherwise. Refusals that the full run asks for on purpose are no errors.
+"""
+import argparse
+import json
+import re
+import sys
+import tarfile
+
+ASKED_FOR = {("ble.scan", "radio_in_use"), ("wifi.scan", "radio_in_use"), ("gpio.set", "line_is_input")}
+
+
+# The line each firmware prints when it starts, in the order in which the full run flashes them.
+BOOTS = [r"testfw ready", r"fullrun idf sample up", r"fullrun arduino sample up"]
+
+
+class Record:
+    def __init__(self, path):
+        self.run, self.events = {}, []
+        with tarfile.open(path, "r:gz") as tar:
+            for m in tar:
+                name = m.name.rsplit("/", 1)[-1]
+                if name == "run.json":
+                    self.run = json.load(tar.extractfile(m))
+                elif name == "timeline.jsonl":
+                    self.events = [json.loads(l) for l in tar.extractfile(m).read().splitlines()]
+
+    def all(self, source, type_, **want):
+        """The data of the events of this kind, whose fields have these values."""
+        found = (e.get("data") or {} for e in self.events if e["source"] == source and e["type"] == type_)
+        return [d for d in found if all(d.get(k) == v for k, v in want.items())]
+
+    def observed(self, operation, **want):
+        """What the successful calls of an operation observed."""
+        found = (d.get("observed") or {} for d in self.all("core", "result", operation=operation, ok=True))
+        return [o for o in found if all(o.get(k) == v for k, v in want.items())]
+
+    def said(self, pattern):
+        """The first line the board printed that matches from its start, or None."""
+        # A board's serial line often sends a NUL when it starts, before the first text of the firmware.
+        return next((d for d in self.all("serial", "line") if re.match(pattern, d["text"].lstrip("\0"))), None)
+
+    def bundle_of(self, boot):
+        """The bundle whose flash came last before the board printed this line, or None."""
+        line, bundle = self.said(boot), None
+        for d in self.all("core", "job_ended", operation="board.flash", state="succeeded"):
+            if line and d["result"]["position"] <= line["position"]:
+                bundle = d["result"]["bundle"]
+        return bundle if bundle in (self.run.get("bundles") or []) else None
+
+    def flashed(self, boot):
+        """Whether this firmware was flashed and booted: its boot line follows a flash of a bundle that no earlier firmware had."""
+        earlier = {self.bundle_of(b) for b in BOOTS[: BOOTS.index(boot)]}
+        return self.bundle_of(boot) not in earlier | {None}
+
+    def booted(self):
+        """After a reset, the log holds the boot ROM's first line, its reset reason and the firmware's own start."""
+        lines = self.all("serial", "line")
+        for reset in self.observed("board.reset", mode="firmware"):
+            after = [d["text"] for d in lines if d["position"] >= reset["position"]]
+            if (
+                any(re.search(r"ets [A-Z][a-z]{2} +\d", t) for t in after[:3])
+                and any(re.search(r"rst:|rst cause:", t) for t in after[:4])
+                and any("testfw ready" in t for t in after)
+            ):
+                return True
+        return False
+
+
+# What proves each action. Where the board can see the action, its own line counts too, not only what the jig says it did.
+ACTIONS = {
+    "flash": lambda r: r.flashed(BOOTS[0]),
+    "reset": lambda r: r.observed("board.reset", mode="firmware"),
+    "boot-log": Record.booted,
+    "gpio-button": lambda r: r.observed("gpio.press") and r.said(r"gpio edge 25 to 0 ") and r.said(r"gpio edge 25 to 1 "),
+    "gpio-sensor": lambda r: r.observed("gpio.sequence") and r.said(r"gpio edge 26 to 1 ") and r.said(r"gpio edge 26 to 0 "),
+    "gpio-output": lambda r: r.all("gpio", "edge", line="status") and r.observed("gpio.wait", seen=True),
+    "access-point": lambda r: r.all("wifi", "access_point_started") and r.all("wifi", "address"),
+    "no-internet": lambda r: r.said(r"dns \S+ failed") and r.said(r"tcp-try \S+ \d+ failed"),
+    "internet": lambda r: r.observed("wifi.internet", internet=True) and r.said(r"dns \S+ \d+\.\d+\.\d+\.\d+"),
+    "mqtt-from-board": lambda r: r.all("mqtt", "message", topic="testfw/state"),
+    "mqtt-to-board": lambda r: r.said(r"mqtt message testfw/cmd "),
+    "mqtt-broker-restart": lambda r: len(r.all("mqtt", "started")) > 1 and len(r.all("mqtt", "client_connected", user="board")) > 1,
+    "client-mode": lambda r: r.all("wifi", "joined_network"),
+    "http": lambda r: r.observed("wifi.http", status=200),
+    "web-proxy": lambda r: r.all("wifi", "proxy_request", status=200),
+    "ble-jig-as-device": lambda r: r.all("ble", "connected", role="device")
+    and r.all("ble", "read")
+    and r.all("ble", "write")
+    and r.all("ble", "notified", sent=True)
+    and r.said(r"ble notify "),
+    "ble-jig-as-client": lambda r: r.observed("ble.connect")
+    and r.observed("ble.read")
+    and r.observed("ble.write")
+    and r.said(r"ble server write ")
+    and r.observed("ble.wait", received=True),
+    "sample-esp-idf": lambda r: r.flashed(BOOTS[1]),
+    "sample-arduino": lambda r: r.flashed(BOOTS[2]),
+    "run-end": lambda r: r.all("core", "run_end", reason="released"),
+}
+PARTS = {"gpio": "gpio-", "ble": "ble-", "samples": "sample-"}
+
+
+def main():
+    args = argparse.ArgumentParser()
+    args.add_argument("record")
+    args.add_argument("--without", default="")
+    args = args.parse_args()
+    skipped = [p for p in args.without.split(",") if p]
+    if unknown := set(skipped) - set(PARTS):
+        sys.exit(f"recordcheck: unknown part {', '.join(sorted(unknown))}; the parts are {', '.join(PARTS)}")
+    prefixes = tuple(PARTS[p] for p in skipped)
+    record = Record(args.record)
+    wanted = {name: proof for name, proof in ACTIONS.items() if not name.startswith(prefixes)} if prefixes else ACTIONS
+    shown = [name for name, proof in wanted.items() if proof(record)]
+    missing = [name for name in wanted if name not in shown]
+    errors = []
+    for d in record.all("core", "result", ok=False):
+        error = d.get("error") or {}
+        if (d["operation"], error.get("code")) not in ASKED_FOR:
+            errors.append(f"{d['operation']}: {error.get('code')}: {error.get('reason')}")
+    print(json.dumps({"run": record.run.get("run"), "shown": shown, "missing": missing, "errors": errors, "skipped": skipped}, indent=1))
+    return 1 if missing or errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

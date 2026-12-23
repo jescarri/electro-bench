@@ -1,10 +1,12 @@
 // The serial line under load (N3): numbered lines with a CRC-32, as fast as the line carries them, while WiFi, MQTT and
-// Bluetooth LE keep working. Nothing else may print in the middle of a line, so the features only send, quietly.
+// Bluetooth LE keep working. Nothing else may print in the middle of a line, so the features only send, quietly; the edges that
+// gpio-watch prints come between two lines.
 #include "command.h"
 
 // Each feature sends something on every tick while a stream runs; a feature that is missing sends nothing.
 void __attribute__((weak)) mqttStreamTick(uint32_t) {}
 void __attribute__((weak)) bleStreamTick(uint32_t) {}
+void __attribute__((weak)) gpioStreamTick(uint32_t) {}
 
 static uint32_t crc32(const char *s, size_t n) {
   uint32_t c = 0xffffffff;
@@ -58,6 +60,7 @@ static Command stream("stream", "<seconds> [percent]: print numbered lines with 
       for (Loop *l = Loop::first; l; l = l->next) l->run();
       mqttStreamTick(ticks);
       bleStreamTick(ticks);
+      gpioStreamTick(ticks);
       ticks++;
     }
     yield();

@@ -1,5 +1,5 @@
 # `make check` is the check_command in sdlc/config.yml: it must fail on any problem.
-.PHONY: check check-scripts lint test build deploy check-pi check-browser reference fullrun soak
+.PHONY: check check-scripts lint test build deploy check-pi check-browser reference fullrun fullruns soak
 
 PI      ?= jescarri@192.168.2.97
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
@@ -12,6 +12,7 @@ check: check-scripts lint test
 check-scripts:
 	@set -e; for f in $(SCRIPTS); do bash -n "$$f"; done
 	@shellcheck -x $(OURS)
+	@python3 test/fullrun/recordcheck_test.py --quiet
 	@echo "scripts: ok"
 
 # Covers formatting, go vet and the linters, for normal code and for the tests that run on the Pi.
@@ -47,9 +48,14 @@ BOARD ?= d1-mini-esp32
 fullrun: build
 	test/fullrun/fullrun.sh $(BOARD)
 
+# COUNT full runs in a row; it stops at the first that fails (ticket 16).
+COUNT ?= 10
+fullruns: build
+	test/fullrun/repeat.sh $(BOARD) $(COUNT)
+
 # The serial line at 921,600 baud for 10 minutes at a quarter of what the line carries, first with WiFi and MQTT active, then, after
-# a rest, with Bluetooth LE active (N3; the two never run at once, R35). SOAK_SECONDS=60 for a short one; SOAK_PACE=50 for half the
-# line; SOAK_RADIOS=ble for one phase only.
+# a rest, with Bluetooth LE active (N3; the two never run at once, R35). GPIO is active in both when the board is
+# wired. SOAK_SECONDS=60 for a short one; SOAK_PACE=50 for half the line; SOAK_RADIOS=ble for one phase only.
 SOAK_SECONDS ?= 600
 SOAK_PACE ?= 25
 SOAK_RADIOS ?= wifi ble

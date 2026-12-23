@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Check the serial log of a soak run (N3) in a run's record: every numbered line of the test firmware's stream must be there,
-in order, whole, with a matching CRC-32. Also counts what WiFi, MQTT and Bluetooth did meanwhile, from the timeline.
+in order, whole, with a matching CRC-32. Also counts what WiFi, MQTT, Bluetooth and GPIO did meanwhile, from the timeline.
 
-    n3check.py <record.tar.gz>
+    n3check.py [--gpio] <record.tar.gz>
 
-Prints one JSON object; exit code 0 when no line is missing or damaged, 1 otherwise.
+Prints one JSON object; exit code 0 when no line is missing or damaged, 1 otherwise. With --gpio, the board must also have seen
+every change the jig made on a line during the stream, and the jig the board's output changing.
 """
 import json
 import re
@@ -14,6 +15,7 @@ import zlib
 
 LINE = re.compile(rb"^N3 (\d{8}) ([0-9A-Za-z]{48}) ([0-9a-f]{8})$")
 DONE = re.compile(rb"^stream done (\d+)$")
+GPIO_EDGE = re.compile(rb"^gpio edge (25|26) to [01] after \d+ us$")
 ALPHABET = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 
@@ -21,7 +23,7 @@ def payload(n):
     return bytes(ALPHABET[(n + i * 7) % len(ALPHABET)] for i in range(48))
 
 
-def main(path):
+def main(path, need_gpio):
     serial, timeline = b"", []
     with tarfile.open(path, "r:gz") as tar:
         for m in tar:
@@ -60,7 +62,9 @@ def main(path):
 
     # What the other features did while the stream ran, between its first line and its end.
     begin_at = end_at = None
-    mqtt = ble = 0
+    mqtt = ble = gpio_set = gpio_status = 0
+    # The board prints its edges between the numbered lines, so they are in the serial log between the first line and the end.
+    gpio_seen = sum(1 for l in lines[first:done] if GPIO_EDGE.match(l))
     for raw in timeline:
         e = json.loads(raw)
         d = e.get("data") or {}
@@ -75,6 +79,10 @@ def main(path):
                 mqtt += 1
             elif e["source"] == "ble" and e["type"] == "notification":
                 ble += 1
+            elif e["source"] == "gpio" and e["type"] == "set":
+                gpio_set += 1
+            elif e["source"] == "gpio" and e["type"] == "edge" and d.get("line") == "status":
+                gpio_status += 1
 
     report.update(
         lines_sent=sent,
@@ -90,10 +98,15 @@ def main(path):
         stream_ended=end_at,
         mqtt_messages_meanwhile=mqtt,
         ble_notifications_meanwhile=ble,
+        gpio_changes_by_the_jig=gpio_set,
+        gpio_changes_the_board_saw=gpio_seen,
+        gpio_edges_of_the_board=gpio_status,
     )
     print(json.dumps(report, indent=1))
-    return 0 if good == sent and not damaged and out_of_order == 0 else 1
+    whole = good == sent and not damaged and out_of_order == 0
+    gpio_ok = gpio_set > 0 and gpio_seen == gpio_set and gpio_status > 0
+    return 0 if whole and (gpio_ok or not need_gpio) else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(sys.argv[-1], "--gpio" in sys.argv[1:-1]))
