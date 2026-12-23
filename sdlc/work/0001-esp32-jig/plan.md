@@ -150,9 +150,9 @@ The firmware on the D1 Mini today may be erased.
 | ground | 9 | GND | |
 | `button` | 11 (GPIO17) | IO25 | open-drain, active low, idle released |
 | `sensor` | 13 (GPIO27) | IO26 | push-pull, idle low |
-| `status` | 15 (GPIO22) | IO27 | input, driven by the board |
+| `status` | 15 (GPIO22) | IO27 | input with pull-down, driven by the board |
 
-A resistor of 330 Ω to 1 kΩ goes in series with each of the three signals. The same wires move to the bare WROOM-32E for ticket 17, which
+A resistor of 330 Ω to 2 kΩ goes in series with each of the three signals. The same wires move to the bare WROOM-32E for ticket 17, which
 also needs the auto-reset circuit on the FTDI adapter.
 
 ## Options not taken
@@ -361,3 +361,21 @@ also needs the auto-reset circuit on the FTDI adapter.
 - **N3 is measured at a quarter of the line** (spec N3 as revised), in two runs, one with WiFi and MQTT and one with Bluetooth LE: `make soak`
   runs both with a rest of 60 s between them. The full run and the soak pause 3 s between steps (`PAUSE`), at Jesus's request: the Pi and the
   board are low-power devices.
+- **GPIO** (ticket 15). The lines are those of the connected board, learned through `core.ConnectedBoard`. While no known board is connected, the
+  jig releases every pin instead of setting it idle, within a second and also when nobody uses a line: the jig cannot tell which wiring is
+  right, and a driven pin would feed current into a board without power. Pins that only another board's lines use are released too. The kernel's edges are kept with a `seq`, as `ble.wait` does, so that an edge between a cause and `gpio.wait` is not
+  missed; the timeline takes at most 100 edges a second and says how many it left out. A press also stops, and its line goes idle, when its client
+  disconnects. The wiring is checked by `TestTheWiring` in `test/pi`, with pull resistors only, before `gpio` lines go into the Pi's bench config.
+- **The connected board is known by its USB identity, also while its port fails**: `core.ConnectedBoard` gives the ID with the error, so the lines
+  follow the board that is plugged in, not whether its port works. `gpio.wait` answers `edges_lost` instead of "not seen" when edges it should
+  have searched are gone, and `board_changed` when the board was unplugged meanwhile.
+- **`status` has a pull-down** in the bench config. Without it, IO27 floated until the firmware drove it, and its noise put up to 100 edges a second
+  on the timeline: the Bluetooth device test, which reads the first 1,000 events, failed in 4 of 7 runs.
+- **Ticket 15 was tested on a second D1 Mini ESP32**, `d1-mini-esp32-2`, with 2 kΩ resistors in the three signals. The range
+  was 330 Ω to 1 kΩ; at 2 kΩ the low level is still about 0.15 V against the ESP32's own pull-up. It
+  has the USB identity of the ESP8266, whose entry is commented out in the Pi's bench config. Before a 1 µF capacitor was added between its EN and GND,
+  it reset or hung when its port opened, with the test firmware of `main` too, and three serial tests failed; with it they pass.
+- Evidence for ticket 15 (2026-12-22), on the jig at `4063c74` with `d1-mini-esp32-2`: `make check-pi` passes, 24 tests. 100 presses of 20 to
+  100 ms were at most 1.07 ms off by both clocks, and 40 steps of a sequence at most 0.63 ms (N2). The service killed during a press comes back
+  with idle lines. Full run `20261222T232012-39145399` passed every step, GPIO included.
+- The full run skips GPIO, with a line in its summary, when the bench config has no `button`, `sensor` and `status` for the board.

@@ -1,12 +1,13 @@
 ---
 name: jig
-description: Flash ESP32 and ESP8266 firmware onto a real board through the electro-bench jig and read what it does, over the network with the jig CLI. Use when a task needs firmware to run on hardware - flash a build, read the boot log, reset the board, send serial commands - or when the board's WiFi, MQTT or Bluetooth LE must be tested from the other side.
+description: Flash ESP32 and ESP8266 firmware onto a real board through the electro-bench jig and read what it does, over the network with the jig CLI. Use when a task needs firmware to run on hardware - flash a build, read the boot log, reset the board, send serial commands, press a button, simulate a sensor, read a pin - or when the board's WiFi, MQTT or Bluetooth LE must be tested from the other side.
 ---
 
 # The jig
 
 The jig is a service on a Raspberry Pi with one board wired to it. It does over the network what a person at the bench would do: flash,
-reset, read and write the serial line, give the board a WiFi network or an MQTT broker, be a Bluetooth LE device for it. You drive it
+reset, read and write the serial line, press its buttons and read its pins, give it a WiFi network or an MQTT broker, be a Bluetooth LE
+device for it. You drive it
 with the `jig` command on your own machine. Every answer is JSON.
 
 The jig reports what it did and what it observed. **You judge the firmware**: the jig never says whether a test passed.
@@ -32,7 +33,7 @@ One client holds the jig at a time. Anything that changes something needs the ho
     ...
     jig hold release                                    # ends the run and saves its record
 
-- Taking and releasing both put the jig in its **safe state**: WiFi, broker and Bluetooth off. The board keeps running its firmware.
+- Taking and releasing both put the jig in its **safe state**: WiFi, broker and Bluetooth off, GPIO lines idle. The board keeps running its firmware.
 - The hold expires after 10 minutes without an operation from you. Any operation renews it.
 - `jig hold status` says who holds it and until when. A refusal (exit 4, code `held`) names the holder: wait for release or expiry.
   Nobody can take the jig from its holder; only the person at the bench can, by restarting the service.
@@ -90,6 +91,19 @@ Each feature has its operations in `jig reference`. In short:
   and `stop`/`start` to test reconnection.
 - **Bluetooth LE** (`jig ble ...`): be a device for the board from a JSON profile (`device-start --profile @profile.json`), or connect to
   the board as a client (`scan`, `connect`, `read`, `write`, `subscribe`, `wait`). Not on an ESP8266: it has no Bluetooth.
+- **GPIO** (`jig gpio ...`): press a button, simulate a digital sensor, read an output. `jig gpio status` lists the lines wired to this
+  board by name; no other pin can be used, and an `input` is only read. States are `active` and `inactive`: which level that is stands in
+  the status, so a button that is active low is still pressed with `active`.
+
+      jig gpio press --line button --ms 50                # actual_ms is the measured time
+      jig gpio set --line sensor --state active           # until you change it or the run ends
+      jig gpio sequence --steps '[{"line":"sensor","state":"active","ms":100},{"line":"sensor","state":"inactive","ms":0}]'
+      jig gpio wait --line status --edge active --from <next>
+
+  `set`, `press`, `sequence` and `read` return `next`: wait from there, and an edge that came before your wait is not missed. For a cause
+  that is not a GPIO operation, such as a serial command, take `next` from `jig gpio read` first. `seen: false` is the firmware's
+  behaviour, not a jig error. The errors `edges_lost` and `board_changed` mean that
+  the jig could not watch the whole time: they say nothing about the firmware. Times under 20 ms are not reliable. A press stops, and its line goes idle, when you end the command.
 - **WiFi or Bluetooth LE, one at a time.** The Pi's WiFi and Bluetooth share one radio, so while the jig's WiFi is on (either mode, or a
   scan) every Bluetooth LE start is refused with `radio_in_use`, and the other way round. The refusal names what holds the radio
   (`details.holder`, `details.use`) and the operation that frees it (`details.free`, such as `wifi.off`, `ble.device-stop` or

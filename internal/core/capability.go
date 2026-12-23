@@ -16,7 +16,8 @@ type AccessPoint interface {
 // ConnectedBoard is what the board driver offers to drivers whose work depends on the board's chip, such as
 // Bluetooth, which an ESP8266 lacks.
 type ConnectedBoard interface {
-	// ConnectedBoard returns the ID and chip of the connected board, or the jig error that says why no board is known.
+	// ConnectedBoard returns the ID and chip of the connected board, or the jig error that says why it cannot be used. With
+	// an error, the ID and chip are still given when it is known which board is plugged in, and are empty when it is not.
 	ConnectedBoard() (id, chip string, err error)
 }
 

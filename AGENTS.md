@@ -43,8 +43,9 @@ This repo follows the AI-native SDLC in `sdlc/PROCESS.md`: one artifact and one 
 
 ## Things agents get wrong
 
-- Two boards share the bench, one at a time: an ESP32 and an ESP8266. Ask `jig board status` which one is connected. The ESP8266's boot ROM
-  prints at 74880 baud, and it has no Bluetooth.
+- Three boards share the bench, one at a time: two ESP32s and an ESP8266. Ask `jig board status` which one is connected. The ESP8266's boot ROM
+  prints at 74880 baud, and it has no Bluetooth. It has the USB identity of `d1-mini-esp32-2`,
+  and only one of the two is in the bench config: the jig takes the other for it, so check the chip in the boot log after a swap.
 - Opening a serial port that is already open raises DTR and RTS, also for a program that only wants to look.
 - Do not close the serial port while the board prints: its CP2102 replays the last packet when the port opens again (`probe` in
   `internal/drivers/board/port.go`).

@@ -32,6 +32,7 @@ type bench struct {
 	chips     map[string]*chip // by device
 	opens     int
 	usbResets int
+	stuck     bool // the ports cannot be opened
 }
 
 type chip struct {
@@ -111,6 +112,10 @@ func (b *bench) open(dev string, baud int) (board.Port, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.stuck {
+		_ = p.Close()
+		return nil, syscall.EIO
+	}
 	b.opens++
 	b.chips[dev].baud = baud
 	if b.chips[dev].forgets {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The full run (ticket 14): every action of the jig except GPIO, on one board, from this machine, through the CLI only, with
+# The full run (ticket 14): every action of the jig, on one board, from this machine, through the CLI only, with
 # nobody at the bench. It stops at the first failure and keeps the run's record either way.
 #
 #   fullrun.sh <board ID>
@@ -88,6 +88,35 @@ pos=$(get observed.position board reset)
 waitfor "$pos" 'testfw ready' 15000 "boot after the reset" >/dev/null
 boot=$(get observed.text serial read --from "$pos" | tr -d '\0')
 grep -Eq 'rst:|rst cause:' <<<"$boot" || board_error "the boot log has no reset reason of the boot ROM"
+
+# --- GPIO: a button, a sensor and an output of the board ---------------------------------------------------------------------
+gpio=$(op gpio status)
+if grep -q '"line":"button"' <<<"$gpio" && grep -q '"line":"sensor"' <<<"$gpio" && grep -q '"line":"status"' <<<"$gpio"; then
+	begin gpio
+	ask 'gpio-pull 25 up' 'gpio pull 25 up' >/dev/null
+	ask 'gpio-watch on' 'gpio watch on' >/dev/null
+	pos=$(position)
+	press=$(op gpio press --line button --ms 100)
+	seen=$(waitfor "$pos" 'gpio edge 25 to 1 after (\d+) us' 5000 "the end of the button press")
+	us=$(field observed.groups.0 <<<"$seen")
+	((us > 90000 && us < 110000)) || board_error "it saw the button pressed for $us us, not 100 ms"
+	note "gpio: a press of 100 ms took $(field observed.actual_ms <<<"$press") ms, and $us us on the board"
+	pos=$(position)
+	op gpio sequence --steps '[{"line":"sensor","state":"active","ms":50},{"line":"sensor","state":"inactive","ms":50},{"line":"sensor","state":"active","ms":0}]' >/dev/null
+	waitfor "$pos" '(?s)26 to 1 .*26 to 0 .*26 to 1 ' 5000 "the sensor's sequence" >/dev/null
+	op gpio set --line sensor --state inactive >/dev/null
+	ask gpio-read 'gpio 25=1 26=0' >/dev/null
+	ask 'gpio-watch off' 'gpio watch off' >/dev/null
+	refused line_is_input gpio set --line status --state active
+	ask 'gpio-drive low' 'gpio drive low' >/dev/null
+	next=$(get observed.next gpio read --line status)
+	ask 'gpio-drive high' 'gpio drive high' >/dev/null
+	edge=$(op gpio wait --line status --edge active --from "$next" --timeout-ms 5000)
+	[[ $(field observed.seen <<<"$edge") == true ]] || board_error "the jig saw no edge on status"
+	ask 'gpio-pull 27 none' 'gpio pull 27 none' >/dev/null
+else
+	note "gpio: skipped, the bench config has no button, sensor and status lines for $board"
+fi
 
 # --- The jig's access point, with and without internet --------------------------------------------------------------
 begin access-point

@@ -1,6 +1,6 @@
 # 15: GPIO
 
-Status: todo
+Status: done
 Blocked by: 06, 14
 Type: feature
 
@@ -16,14 +16,14 @@ edges, and to drive IO27. Add GPIO to the skill and to the full run.
 
 ## Acceptance criteria
 
-- [ ] Lines are used by name with the direction, drive, pull, active level and idle state from the bench config. Any other pin is refused (R19).
-- [ ] A bench config with a pin used twice or an unknown setting is refused at start, with the reason (R19).
-- [ ] The agent sets a line, presses it for a time, plays a timed sequence, reads it, and waits for an edge (R20).
-- [ ] Setting a line configured as an input is refused (R19).
-- [ ] Presses and steps of 20 ms or more are within 10 ms of the request, and the actual time is reported (N2).
-- [ ] An open-drain line is released, never driven high (R19).
-- [ ] The safe state sets every line to idle, also after the service was killed during a press (R24).
-- [ ] A press or sequence stops when the run ends (R24).
+- [x] Lines are used by name with the direction, drive, pull, active level and idle state from the bench config. Any other pin is refused (R19).
+- [x] A bench config with a pin used twice or an unknown setting is refused at start, with the reason (R19).
+- [x] The agent sets a line, presses it for a time, plays a timed sequence, reads it, and waits for an edge (R20).
+- [x] Setting a line configured as an input is refused (R19).
+- [x] Presses and steps of 20 ms or more are within 10 ms of the request, and the actual time is reported (N2).
+- [x] An open-drain line is released, never driven high (R19).
+- [x] The safe state sets every line to idle, also after the service was killed during a press (R24).
+- [x] A press or sequence stops when the run ends (R24).
 
 ## Proof
 

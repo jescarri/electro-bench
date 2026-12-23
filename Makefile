@@ -42,7 +42,7 @@ check-pi: deploy
 check-browser: deploy
 	test/browser/check.sh $(lastword $(subst @, ,$(PI)))
 
-# Every action except GPIO on the connected board, through the CLI, with nobody at the bench (ticket 14). Resets and flashes it.
+# Every action on the connected board, through the CLI, with nobody at the bench (ticket 14). Resets and flashes it.
 BOARD ?= d1-mini-esp32
 fullrun: build
 	test/fullrun/fullrun.sh $(BOARD)
