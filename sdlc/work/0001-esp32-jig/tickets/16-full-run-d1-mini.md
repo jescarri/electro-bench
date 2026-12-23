@@ -1,6 +1,6 @@
 # 16: Full runs on the D1 Mini
 
-Status: todo
+Status: done
 Blocked by: 15
 Type: feature
 
@@ -13,11 +13,11 @@ A failure is fixed at its cause and the count starts again. Retrying inside the 
 
 ## Acceptance criteria
 
-- [ ] 10 consecutive full runs pass, and their records are kept.
-- [ ] Each record shows every action in the intent's proposed outcome.
-- [ ] The 10-minute serial test passes with GPIO also active (N3).
-- [ ] Any failure on the way is listed in the PR with its cause and its fix.
-- [ ] `docs/installed-software.md` matches what is installed on the development machine and on the Pi.
+- [x] 10 consecutive full runs pass, and their records are kept.
+- [x] Each record shows every action in the intent's proposed outcome.
+- [x] The 10-minute serial test passes with GPIO also active (N3).
+- [x] Any failure on the way is listed in the PR with its cause and its fix.
+- [x] `docs/installed-software.md` matches what is installed on the development machine and on the Pi.
 
 ## Proof
 
