@@ -355,7 +355,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Device:Q_NMOS"
+		(symbol "auto-reset:Q_NMOS_SOT23"
 			(pin_numbers
 				(hide yes)
 			)
@@ -379,7 +379,7 @@
 					(justify left)
 				)
 			)
-			(property "Value" "Q_NMOS"
+			(property "Value" "Q_NMOS_SOT23"
 				(at 5.08 -1.27 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -412,7 +412,7 @@
 					)
 				)
 			)
-			(property "Description" "N-MOSFET transistor"
+			(property "Description" "N-channel MOSFET in SOT-23, legs labelled"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -434,7 +434,7 @@
 					)
 				)
 			)
-			(symbol "Q_NMOS_0_1"
+			(symbol "Q_NMOS_SOT23_0_1"
 				(polyline
 					(pts
 						(xy 0.254 1.905) (xy 0.254 -1.905)
@@ -600,8 +600,37 @@
 						(type none)
 					)
 				)
+				(text "G 1"
+					(at -3.556 1.27 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+							(bold yes)
+						)
+					)
+				)
+				(text "D 3"
+					(at 1.778 4.191 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+							(bold yes)
+						)
+						(justify right)
+					)
+				)
+				(text "S 2"
+					(at 1.778 -4.191 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+							(bold yes)
+						)
+						(justify right)
+					)
+				)
 			)
-			(symbol "Q_NMOS_1_1"
+			(symbol "Q_NMOS_SOT23_1_1"
 				(pin passive line
 					(at 2.54 5.08 270)
 					(length 2.54)
@@ -612,7 +641,7 @@
 							)
 						)
 					)
-					(number "D"
+					(number "3"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -630,7 +659,7 @@
 							)
 						)
 					)
-					(number "G"
+					(number "1"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -648,7 +677,7 @@
 							)
 						)
 					)
-					(number "S"
+					(number "2"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -659,7 +688,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Device:Q_PMOS"
+		(symbol "auto-reset:Q_PMOS_SOT23"
 			(pin_numbers
 				(hide yes)
 			)
@@ -683,7 +712,7 @@
 					(justify left)
 				)
 			)
-			(property "Value" "Q_PMOS"
+			(property "Value" "Q_PMOS_SOT23"
 				(at 5.08 -1.27 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -716,7 +745,7 @@
 					)
 				)
 			)
-			(property "Description" "P-MOSFET transistor"
+			(property "Description" "P-channel MOSFET in SOT-23, legs labelled"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -738,7 +767,7 @@
 					)
 				)
 			)
-			(symbol "Q_PMOS_0_1"
+			(symbol "Q_PMOS_SOT23_0_1"
 				(polyline
 					(pts
 						(xy 0.254 1.905) (xy 0.254 -1.905)
@@ -904,8 +933,37 @@
 						(type none)
 					)
 				)
+				(text "G 1"
+					(at -3.556 1.27 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+							(bold yes)
+						)
+					)
+				)
+				(text "D 3"
+					(at 1.778 4.191 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+							(bold yes)
+						)
+						(justify right)
+					)
+				)
+				(text "S 2"
+					(at 1.778 -4.191 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+							(bold yes)
+						)
+						(justify right)
+					)
+				)
 			)
-			(symbol "Q_PMOS_1_1"
+			(symbol "Q_PMOS_SOT23_1_1"
 				(pin passive line
 					(at 2.54 5.08 270)
 					(length 2.54)
@@ -916,7 +974,7 @@
 							)
 						)
 					)
-					(number "D"
+					(number "3"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -934,7 +992,7 @@
 							)
 						)
 					)
-					(number "G"
+					(number "1"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -952,7 +1010,7 @@
 							)
 						)
 					)
-					(number "S"
+					(number "2"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -1797,7 +1855,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Transistor pins (SOT-23, seen from above, marking readable): 1 = G, 2 = S, 3 = D (the single pin).\nR4 and R5 limit the current into the side that is off. All GND symbols are one net, joined to the adapter and to the compute board."
+	(text "Transistor labels: G = gate, S = source, D = drain, then the SOT-23 leg. Seen from above, marking readable: 1 bottom left, 2 bottom right, 3 the single leg.\nR4 and R5 limit the current into the side that is off. All GND symbols are one net, joined to the adapter and to the compute board."
 		(exclude_from_sim no)
 		(at 15.24 177.8 0)
 		(effects
@@ -2570,7 +2628,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Device:Q_PMOS")
+		(lib_id "auto-reset:Q_PMOS_SOT23")
 		(at 96.52 99.06 0)
 		(mirror x)
 		(unit 1)
@@ -2670,13 +2728,13 @@
 				(justify left)
 			)
 		)
-		(pin "D"
+		(pin "3"
 			(uuid "97072200-76f4-5475-9b01-43df63293f17")
 		)
-		(pin "G"
+		(pin "1"
 			(uuid "ae423eed-4c2c-5762-9339-369f545d4779")
 		)
-		(pin "S"
+		(pin "2"
 			(uuid "34124964-bfe0-556b-842f-9c95d1b5c695")
 		)
 		(instances
@@ -2970,7 +3028,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Device:Q_NMOS")
+		(lib_id "auto-reset:Q_NMOS_SOT23")
 		(at 200.66 109.22 0)
 		(unit 1)
 		(body_style 1)
@@ -3069,13 +3127,13 @@
 				(justify left)
 			)
 		)
-		(pin "D"
+		(pin "3"
 			(uuid "eb5d2ee1-c640-547c-884b-08de7650dc6f")
 		)
-		(pin "G"
+		(pin "1"
 			(uuid "f410a05f-e6dc-59a0-9e36-7d6bbb71057c")
 		)
-		(pin "S"
+		(pin "2"
 			(uuid "dd6c6f46-f255-5570-b953-df4de0ddd16d")
 		)
 		(instances
@@ -3281,7 +3339,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Device:Q_NMOS")
+		(lib_id "auto-reset:Q_NMOS_SOT23")
 		(at 200.66 50.8 0)
 		(unit 1)
 		(body_style 1)
@@ -3380,13 +3438,13 @@
 				(justify left)
 			)
 		)
-		(pin "D"
+		(pin "3"
 			(uuid "c2df4093-67d7-5593-ba26-97e1f09e8407")
 		)
-		(pin "G"
+		(pin "1"
 			(uuid "05ed06b0-5d13-5909-bca5-9cfd05588e5b")
 		)
-		(pin "S"
+		(pin "2"
 			(uuid "1c78c591-dd4d-558d-bc30-64f064fe25a5")
 		)
 		(instances
@@ -3766,7 +3824,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Device:Q_PMOS")
+		(lib_id "auto-reset:Q_PMOS_SOT23")
 		(at 96.52 40.64 0)
 		(mirror x)
 		(unit 1)
@@ -3866,13 +3924,13 @@
 				(justify left)
 			)
 		)
-		(pin "D"
+		(pin "3"
 			(uuid "2bcdb9e3-6fdb-5c1a-998c-c37b9382be78")
 		)
-		(pin "G"
+		(pin "1"
 			(uuid "8904de20-f647-5961-874c-ac3db7f9ef79")
 		)
-		(pin "S"
+		(pin "2"
 			(uuid "d2652152-4e9a-51fd-bfc7-70273c3018dc")
 		)
 		(instances
