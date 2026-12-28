@@ -138,7 +138,7 @@ the log, and tell a jig error from a firmware bug.
 | --- | --- |
 | D1 Mini ESP32 | Everything, 10 full runs in a row |
 | D1 Mini ESP8266 | Flash, reset and serial, on an early version and not again since. The chip has no Bluetooth |
-| Custom ESP32-WROOM-32E board, with the [auto-reset add-on](hardware/auto-reset/README.md) | Flash, reset and serial. Not WiFi, MQTT, Bluetooth or GPIO yet |
+| Custom ESP32-WROOM-32E board, with the [auto-reset add-on](hardware/auto-reset/README.md) | Everything, 10 full runs in a row |
 
 ## Work on it
 

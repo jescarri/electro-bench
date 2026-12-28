@@ -74,3 +74,4 @@ The same warning about credentials applies. To restore it: `esptool --port /dev/
 `/etc/jig/bench.yaml.before-gpio` is the one from before the second ESP32 and the GPIO lines. It can be deleted too.
 `/etc/jig/bench.yaml.before-compute-board` is the one from before the compute board. Keep it: the rollback in
 `sdlc/work/0002-auto-reset-adapter/release.md` uses it.
+`/etc/jig/bench.yaml.before-compute-board-gpio` is the one from before the compute board's GPIO lines. It can be deleted.
