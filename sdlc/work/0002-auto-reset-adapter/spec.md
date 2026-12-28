@@ -44,12 +44,12 @@ resets, flashes and reads the compute board as it does the D1 Mini.
   3.3 V, not 5 V, on TXD, RTS and DTR when idle. (4)
 - R10: Any change made while building is put back into the schematic and parts list. (4)
 - R11: The bench config on the Pi and its example in this repo have an entry for the compute board. (1, 2)
-- R12: The build notes describe the rework of U3 on the existing compute board. The rework is done after the add-on's own
-  test and before the add-on is first connected to the board. R3 to R6 are checked on the reworked board. (5, 6)
+- R12: U3 is removed from the existing compute board. R3 to R6 are checked on that board. The fix that keeps U3 belongs to the board's next
+  revision; the build notes keep the description of the diode rework. (5, 6)
 
 ### Non-functional
 
-- N1: EN is below 0.6 V during a reset, with V_BAT anywhere from 3.5 to 4.2 V, on the reworked board.
+- N1: EN is below 0.6 V during a reset, on the board without U3.
 - N2: At the end of a reset into the bootloader, IO0 is below 0.8 V from before EN passes 0.6 V, the highest level at which the
   ESP32 is sure to stay in reset, until at least 1 ms after EN passes 2.5 V.
 - N3: The add-on draws at most 2 mA from any adapter pin in a steady state.
@@ -91,6 +91,8 @@ DTR lines, so the adapter's VCC pin is not used.
 
 ### Rework of the compute board (R12)
 
+**Not done on the existing board: U3 is removed there instead** (Decisions, 2026-12-27). This is the design for a board that keeps U3.
+
 Lift U3's pin 2 off its pad and solder a small Schottky diode between them, cathode to the pin. U3 can still pull EN low when the
 battery is low, but no longer lifts EN to V_BAT or works against the jig. R7 then pulls EN up to 3.3 V. The permanent fix belongs to
 the next revision, in the compute board's own repo; a note next to U3 on its schematic records it.
@@ -122,9 +124,9 @@ adapter when it is plugged in.
 ## Flagged concerns
 
 - **EN goes above its limit on battery**: Jesus. EN follows V_BAT, up to 4.2 V, and Espressif allows 3.6 V. The add-on cannot fix
-  this. Resolved: the rework in R12, before the add-on is connected. Until then, a bench supply at 3.5 V keeps EN within its limit.
+  this. Resolved: U3 is removed, so nothing connects V_BAT to EN any more. R7 pulls EN up to 3.3 V.
 - **Each reset overloads U3 until the rework**: Jesus. An estimated 15 mA for about 0.1 s, against an absolute maximum of 10 mA. The
-  RESET button does the same today. Resolved: the rework comes first, so the add-on never works against U3.
+  RESET button does the same today. Resolved: U3 is removed.
 - **Two intent constraints change**: Jesus. Resolved: the MOSFETs are SOT-23 on breakout boards instead of through-hole, and the
   existing compute board gets a rework that the intent ruled out.
 - **The A1SHB marking is not unique to one maker**: Jesus. Assumed: it is an SI2301 with gate, source and drain on pins 1, 2 and 3.
@@ -143,6 +145,9 @@ adapter when it is plugged in.
 - Rework first, then the add-on on the board: Jesus's choice on 2026-12-27, changed from add-on first. It keeps EN within its limit and ends U3's
   overload before the first reset through the jig. The cost: if the first test on the board fails, the cause can be either one. The add-on is
   simulated for both states, but on an unmodified board it is not tested.
+- U3 is removed from the existing board, not reworked with a diode: Jesus's choice on 2026-12-27. The fix goes into the next revision (v2), a separate
+  project. The cost: nothing holds the ESP32 in reset when the supply is low, so this board is for the bench supply, not for a battery. "Bench
+  supply or battery" below no longer holds for it.
 - A Schottky diode for the rework: it also keeps V_BAT off EN. Not taken: about 1 kΩ in series, which only limits the current. TI's
   example of 47 kΩ does not fit, because with the 10 kΩ pull-up U3 could no longer reset the ESP32.
 - Bench supply or battery, up to 4.2 V: Jesus's choice.
