@@ -11,6 +11,12 @@ boards:
     usb: {vendor: "10c4", product: "ea60", serial: "0001"}
     baud: 74880
 
+  # WROOM-32E compute board, through the FTDI adapter and the auto-reset add-on (hardware/auto-reset). No serial, so either FT232R adapter
+  # works. To accept only one of them, add its serial, for example serial: "A5069RR4".
+  - id: compute-board
+    chip: esp32
+    usb: {vendor: "0403", product: "6001"}
+
   - id: d1-mini-esp32
     chip: esp32
     usb: {vendor: "10c4", product: "ea60", serial: "02688343"}

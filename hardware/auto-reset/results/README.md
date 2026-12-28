@@ -6,9 +6,11 @@ resets the ESP32 when the supply is low. The supply voltage was not written down
 | Check | Result |
 | --- | --- |
 | `TestEveryResetLogsTheFirstBootLine` (R3, R4) | Passes: 10 of 10 into firmware (`boot:0x13`), 10 of 10 into the bootloader (`boot:0x3`), each logged from the first line |
-| `TestFlashAnd1MBWithin60Seconds`, 10 times (R5) | Not run: the board's flash is not backed up yet |
-| `TestOpeningThePortDoesNotResetTheBoard` (R6) | Not run |
+| `TestFlashAnd1MBWithin60Seconds`, 10 times (R5) | Passes: 10 of 10, with 35.7 to 37.5 s for 1 MB (`flash-test.txt`) |
+| `TestOpeningThePortDoesNotResetTheBoard` (R6) | Passes: no reset in 50 openings (`port-test.txt`) |
 | N1, N2 and R2 on the board | Not measured: the scope had no RTS or DTR, and there are screenshots only |
+
+The flash test overwrote the board's firmware. Jesus decided not to back it up first, so there is no copy on the Pi.
 
 `reset-test.txt` has the test's output, and a count of the boot modes and `waiting for download` in its serial log.
 
