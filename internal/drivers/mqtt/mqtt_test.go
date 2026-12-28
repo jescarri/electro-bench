@@ -35,7 +35,8 @@ func mosquitto(t *testing.T) string {
 		}
 	}
 	t.Fatal("mosquitto is missing: these tests need the real broker. Install it without its service:\n" +
-		"  sudo apt-get install mosquitto && sudo systemctl disable --now mosquitto   (see docs/installed-software.md)")
+		"  sudo apt-get install mosquitto && sudo systemctl disable --now mosquitto   (see docs/installed-software.md)\n" +
+		"Without sudo: make local-mosquitto, then make test")
 	return ""
 }
 

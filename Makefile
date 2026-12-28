@@ -1,11 +1,11 @@
 # `make check` is the check_command in sdlc/config.yml: it must fail on any problem.
-.PHONY: check check-scripts lint test build deploy check-pi check-browser reference fullrun fullruns soak
+.PHONY: check check-scripts lint test local-mosquitto build deploy check-pi check-browser reference fullrun fullruns soak
 
 PI      ?= jescarri@192.168.2.97
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 SCRIPTS := $(wildcard sdlc/bin/*) sdlc/hooks/plan-gate $(wildcard sdlc/evals/*/check)
-OURS    := $(wildcard deploy/*.sh) test/browser/check.sh $(wildcard test/fullrun/*.sh) $(shell find hardware/auto-reset -name '*.sh')
+OURS    := $(wildcard deploy/*.sh) test/browser/check.sh test/local-mosquitto.sh $(wildcard test/fullrun/*.sh) $(shell find hardware/auto-reset -name '*.sh')
 
 check: check-scripts lint test
 
@@ -21,8 +21,13 @@ lint:
 	golangci-lint run ./...
 	golangci-lint run --build-tags pi ./test/...
 
+# An installed mosquitto comes first; bin/mosquitto is the copy from make local-mosquitto.
 test:
-	go test -race ./...
+	PATH="$$PATH:/usr/sbin:$(CURDIR)/bin/mosquitto" go test -race ./...
+
+# The real broker for the MQTT tests on a machine without mosquitto and without sudo.
+local-mosquitto:
+	test/local-mosquitto.sh
 
 # The operation reference, from the operations of this build. make check fails when docs/reference.md is out of date.
 reference:

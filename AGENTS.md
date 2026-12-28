@@ -52,6 +52,7 @@ This repo follows the AI-native SDLC in `sdlc/PROCESS.md`: one artifact and one 
 - BlueZ is called with `dbus.FlagNoAutoStart`: otherwise a call starts a stopped bluetoothd, and the jig reports the wrong fault.
 - The ESP32's BLE library (Arduino-ESP32 4.0) drops a characteristic whose permissions do not match its properties, with no error; and
   `setValue` on a `const char*` stores the pointer. Wrap text in `String`.
-- The test machine needs `mosquitto` and `dbus-daemon`, and on Ubuntu an AppArmor rule for mosquitto: see `docs/installed-software.md`.
+- The test machine needs `mosquitto` and `dbus-daemon`, and on Ubuntu an AppArmor rule for mosquitto: see `docs/installed-software.md`. Without mosquitto and
+  sudo, run `make local-mosquitto` once; do not unpack a copy by hand or report `make check` as failing for it.
 
 <!-- /sdlc-retro adds a line here when an agent makes the same mistake twice. Keep this file under a page. -->
