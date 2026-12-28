@@ -139,7 +139,10 @@ next_for() {
     [[ $done_list == *" $num "* ]] && continue
     todo=$((todo + 1))
     local b in_progress=""
-    for b in "${branches[@]}"; do [[ $b == "sdlc/$id/build-$num" ]] && in_progress=$b; done
+    for b in "${branches[@]}"; do
+      # A merged branch that was not deleted is not in progress: its ticket was left todo.
+      [[ $b == "sdlc/$id/build-$num" ]] && ! git merge-base --is-ancestor "$(branch_ref "$b")" "$base" && in_progress=$b
+    done
     if [[ -n $in_progress ]]; then inprog+=("$num"); continue; fi
     blocked=$(git show "$base:$f" | field "blocked by")
     local ok=1 dep

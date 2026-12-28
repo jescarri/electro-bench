@@ -52,6 +52,11 @@ This repo follows the AI-native SDLC in `sdlc/PROCESS.md`: one artifact and one 
 - BlueZ is called with `dbus.FlagNoAutoStart`: otherwise a call starts a stopped bluetoothd, and the jig reports the wrong fault.
 - The ESP32's BLE library (Arduino-ESP32 4.0) drops a characteristic whose permissions do not match its properties, with no error; and
   `setValue` on a `const char*` stores the pointer. Wrap text in `String`.
-- The test machine needs `mosquitto` and `dbus-daemon`, and on Ubuntu an AppArmor rule for mosquitto: see `docs/installed-software.md`.
+- The test machine needs `mosquitto` and `dbus-daemon`, and on Ubuntu an AppArmor rule for mosquitto: see `docs/installed-software.md`. Without mosquitto and
+  sudo, run `make local-mosquitto` once; do not unpack a copy by hand or report `make check` as failing for it.
+- A check you write yourself can pass a wrong design. Take each limit word for word from the spec and each model value from the
+  datasheet, and run the check on a deliberate mistake, including a short between two nets, before reporting a pass.
+- `gh pr edit` fails here with a "Projects (classic)" error and changes nothing. Use `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -F body=@<file>`.
+- After a change on the bench, a scope reading can be `null` or still the old one. Wait for a new trace, and never judge from such a reading.
 
 <!-- /sdlc-retro adds a line here when an agent makes the same mistake twice. Keep this file under a page. -->

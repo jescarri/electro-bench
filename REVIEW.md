@@ -12,6 +12,9 @@ Read by `sdlc-review`. It reports three axes separately: **Conformance** (this f
 
 <!-- Judgement-call rules for this codebase, checked on the Conformance axis. Anything mechanical belongs in a linter, hook or check_command, not here. -->
 
+- A part, value or rating in a schematic or parts list that is in neither the spec nor the plan is listed in the MR description as a choice for
+  Jesus to confirm. Not listed: important.
+
 ## Security exclusions
 
 <!-- Project-specific false-positive rules for the security axis, e.g. "internal admin endpoints sit behind the VPN gateway; do not report missing auth on /internal/*". -->
