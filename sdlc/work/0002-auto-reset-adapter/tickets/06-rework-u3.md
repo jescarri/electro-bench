@@ -1,10 +1,13 @@
 # 06: Check the reworked board on battery voltages
 
-Status: todo
+Status: done (dropped, not built: U3 is removed)
 Blocked by: 05
 Type: feature
 
 ## What to build
+
+**Dropped by Jesus on 2026-12-27.** U3 is removed from this board, so there is no diode to check. None of the criteria below were tested. They, and the
+note on the schematic, go to the compute board's next revision (v2), a separate project.
 
 **Needs Jesus:** the supply, the meter and warming the board.
 

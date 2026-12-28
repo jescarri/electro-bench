@@ -158,3 +158,6 @@ Flash first. The port-opening test waits until the board stops printing, and nev
   `bench/quick/` replace `bench/alone.yaml`, because benchctl cannot take a screenshot inside a plan. The unpowered FTDI adapter was plugged in during the test, and
   about 5.5 mA flowed between DTR and RTS. Jesus accepted the measurements on 2026-12-27. Ticket 05 checks the lines with the adapter powered.
 - Tickets 05 and 06: the U3 rework moves from 06 to the start of 05 (`spec.md`, Decisions).
+- Ticket 05: U3 is removed instead of reworked, so its diode checks do not apply. The board's flash was not backed up, by Jesus's decision. RTS and DTR
+  were not captured on the board, so R2, N1, N2 and N3 are measured on the add-on alone or simulated only. Jesus accepted this on 2026-12-27.
+- Ticket 06 is dropped: it checked the diode at U3. That work moves to the compute board's next revision (`spec.md`, Decisions).
