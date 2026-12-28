@@ -45,7 +45,7 @@ Blocked by: None | 01, 03
 Type: feature | bug | refactor
 ```
 
-A ticket is **ready** when it is `todo` and every ticket it lists is `done` on `main`. A ticket is **in progress** while a `sdlc/<id>/build-NN` branch exists. The build MR flips it to `done`.
+A ticket is **ready** when it is `todo` and every ticket it lists is `done` on `main`. A ticket is **in progress** while a `sdlc/<id>/build-NN` branch has commits that are not on `main`. The build MR flips it to `done`.
 
 ## Gate hand-off
 
