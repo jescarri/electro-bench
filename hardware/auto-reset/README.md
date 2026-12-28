@@ -109,10 +109,13 @@ Do these in order, and stop at the first one that is wrong.
 4. **Add-on alone, unpowered.** P1 pin 6 (VCC) has no continuity to anything on the add-on, and P2 position 1 has no contact in it.
 5. **The test with the dummy load** (ticket 04) passes.
 
-Then connect the compute board with everything off. Power it from its V_BAT connector, **at 3.5 V until the rework below is done**: U3 lifts EN
-to V_BAT, and the ESP32 allows at most 3.6 V there. Never feed its 3.3 V rail. The add-on does not power the board.
+Then connect the compute board with everything off. Power it from its V_BAT connector. **With U3 as it was made, at most 3.5 V**: U3 lifts EN
+to V_BAT, and the ESP32 allows at most 3.6 V there. With U3 removed, as on Jesus's board, it runs at 3.75 V. Never feed its 3.3 V rail. The add-on does not power the board.
 
 ## Rework of U3 on the compute board
+
+**Not done on Jesus's board: U3 is removed there.** That board has no reset at low voltage, so do not run it from a battery. The steps below are for a
+board that keeps U3, and have not been tried.
 
 Only after the add-on has passed its tests on the unchanged board (ticket 05). U3 (TPS3839G33, SOT-23) pushes EN up to V_BAT. With a Schottky
 diode in its output it can still pull EN low when the battery is low, but no longer push it up. R7 then pulls EN up to 3.3 V.

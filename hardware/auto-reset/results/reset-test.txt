@@ -1,0 +1,9 @@
+=== RUN   TestEveryResetLogsTheFirstBootLine
+--- PASS: TestEveryResetLogsTheFirstBootLine (6.21s)
+PASS
+test exit 0
+/var/lib/jig/runs/20261228T061302-5c575264/
+     10 rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)
+     10 rst:0x1 (POWERON_RESET),boot:0x3 (DOWNLOAD_BOOT(UART0/UART1/SDIO_REI_REO_V2))
+     10 waiting for download
+dev	created 2026-12-21T06:16:59Z

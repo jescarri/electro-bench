@@ -1,0 +1,31 @@
+=== RUN   TestFlashAnd1MBWithin60Seconds
+    flash_test.go:122: 1 MB of random data: 36.0 s
+--- PASS: TestFlashAnd1MBWithin60Seconds (36.40s)
+=== RUN   TestFlashAnd1MBWithin60Seconds
+    flash_test.go:122: 1 MB of random data: 37.3 s
+--- PASS: TestFlashAnd1MBWithin60Seconds (37.76s)
+=== RUN   TestFlashAnd1MBWithin60Seconds
+    flash_test.go:122: 1 MB of random data: 36.2 s
+--- PASS: TestFlashAnd1MBWithin60Seconds (36.65s)
+=== RUN   TestFlashAnd1MBWithin60Seconds
+    flash_test.go:122: 1 MB of random data: 36.2 s
+--- PASS: TestFlashAnd1MBWithin60Seconds (36.58s)
+=== RUN   TestFlashAnd1MBWithin60Seconds
+    flash_test.go:122: 1 MB of random data: 35.8 s
+--- PASS: TestFlashAnd1MBWithin60Seconds (36.20s)
+=== RUN   TestFlashAnd1MBWithin60Seconds
+    flash_test.go:122: 1 MB of random data: 36.1 s
+--- PASS: TestFlashAnd1MBWithin60Seconds (36.46s)
+=== RUN   TestFlashAnd1MBWithin60Seconds
+    flash_test.go:122: 1 MB of random data: 36.2 s
+--- PASS: TestFlashAnd1MBWithin60Seconds (36.54s)
+=== RUN   TestFlashAnd1MBWithin60Seconds
+    flash_test.go:122: 1 MB of random data: 35.9 s
+--- PASS: TestFlashAnd1MBWithin60Seconds (36.28s)
+=== RUN   TestFlashAnd1MBWithin60Seconds
+    flash_test.go:122: 1 MB of random data: 35.7 s
+--- PASS: TestFlashAnd1MBWithin60Seconds (36.14s)
+=== RUN   TestFlashAnd1MBWithin60Seconds
+    flash_test.go:122: 1 MB of random data: 37.5 s
+--- PASS: TestFlashAnd1MBWithin60Seconds (37.86s)
+PASS

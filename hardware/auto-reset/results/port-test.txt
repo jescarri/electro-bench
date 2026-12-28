@@ -1,0 +1,3 @@
+=== RUN   TestOpeningThePortDoesNotResetTheBoard
+--- PASS: TestOpeningThePortDoesNotResetTheBoard (22.37s)
+PASS
