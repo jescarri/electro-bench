@@ -24,14 +24,20 @@ What is known of the two (more in `sdlc/work/0001-esp32-jig/plan.md`, Deviations
   reported (`adapter_reset` on the timeline), and reset the adapter.
 - No USB disconnect and no undervoltage in the Pi's logs.
 
+**Not seen again since the programmer was reconnected** later that day: 133 flashes, none failed, 61 of them the Arduino sample right after the ESP-IDF sample.
+At 2 in 22 that is under a 1 % chance, so a bad contact is now the likeliest cause. After the first reconnecting, IO0 was not pulled low at all (0 of 15 resets into the
+bootloader, EN fine) until the connection was worked on again. That gave another error, "Invalid head of packet", so it is not proven to be the same fault.
+
 Suspects, none proven: the FT232R or its driver holding back received data; the auto-reset add-on not resetting the chip; a loose
 cable (the jig is not firmly fixed).
 
 To find out:
 
-1. Fix the cables in place. Then flash the ESP-IDF sample and the Arduino sample in turn until it fails: at 2 in 22, 50 rounds would show it 99 times in 100.
+1. Fix the cables and the add-on in place. The two samples in turn, 50 rounds, already passed after the reconnecting. If it comes back, move each wire in turn during that loop.
 2. Flash the Arduino sample twice in turn, as a comparison, and do the first loop on a D1 Mini.
 3. On a failure, before anything resets the adapter: does it still hold data, and does a USB reset alone cure it? Scope on EN, IO0 and the adapter's RX.
 
 Then decide on a fix. A retry in the jig may hide a real fault, so any retry must stay visible, as with `ble.connect` (ticket 18).
-Until then, about 1 full run in 11 can fail on this, and ten in a row on the WROOM-32E pass about 4 times in 10.
+
+Also found: `board.reset` with `mode: bootloader` answers `ok` when the chip boots its firmware instead (`boot:0x13`, not "waiting for download"). The jig could read the
+boot line and say so, and a failed flash could name the line that does not work: EN, IO0 or the serial data.

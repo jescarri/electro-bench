@@ -430,10 +430,17 @@ also needs the auto-reset circuit on the FTDI adapter.
   ticket 18, below.
 - **The fourth count, on the jig with ticket 18, stopped at run 7 on a second failed flash** (2026-12-28; `repeat-20261228T210111.txt`). Runs 1 to 6 passed, from
   `20261228T210058-a9c50624` to `20261228T211506-c77752d2`, and no Bluetooth connect failed. All 25 tests of `make check-pi` passed on the same jig just before. So the ten runs in a row
-  that ticket 17 asks for are those of the first count, on the jig without ticket 18; **ten in a row on the jig with ticket 18 have not been reached**. Closed this way at Jesus's request.
+  that ticket 17 asks for are those of the first count, on the jig without ticket 18; ten in a row on the jig with ticket 18 came with the fifth count, below.
 - What is known of the two failed flashes, cause still open: both were at the full run's `sample-arduino` step, right after the ESP-IDF sample was flashed and booted. The first failed
   at esptool's second call, the second (`20261228T211759-7be43c38`) at its first, `flash-id`, both with "No serial data received". The second time, the jig then found 456 bytes held in the
   USB adapter that esptool had not reported (`adapter_reset` on the timeline), and reset the adapter; the board booted normally after it. So the adapter's receive side is a suspect next
   to a loose wire. Next: repeat ESP-IDF sample then Arduino sample, with EN, IO0 and the adapter's RX on the scope.
+- **After the programmer was reconnected, the board could not be flashed at all** (2026-12-28, 22:40): 0 of 15 resets into the bootloader worked, 15 of 15 into the firmware did. So IO0 was
+  not pulled low, and EN was fine. `flash_failed` then said "Invalid head of packet", not "No serial data". Jesus worked on the connection, and 8 of 8 resets of each kind worked;
+  `TestTheWiring` passed.
+- **The fifth count passed: 10 of 10 full runs on the jig with ticket 18**, from `20261228T232030-38595e78` to `20261228T234604-be3611dd`, 157 to 165 s each
+  (`repeat-20261228T232043.txt`), with no link dropped while connecting. Just before, the ESP-IDF sample and the Arduino sample were flashed in turn 50 times, 100 flashes, none failed
+  (run `20261228T225721-9356afd2`). At the earlier 2 in 22, that many good Arduino flashes would be under a 1 % chance, so the reconnecting probably cured the failed flashes. Which contact
+  it was is not known.
 - The 100 connects of ticket 18 ran on the first version of the fix. The final one differs in its error paths and messages, and in forgetting an earlier lost link when it connects; it
-  has the driver tests, the 25 Pi tests and the six full runs, but not the 100 connects again.
+  has the driver tests, the 25 Pi tests and the full runs of the fourth and fifth counts, but not the 100 connects again.
