@@ -1,6 +1,6 @@
 # 03: Schematic, parts list and build notes
 
-Status: todo
+Status: done
 Blocked by: 01, 02
 Type: feature
 
@@ -23,7 +23,7 @@ the parts list, wiring and build notes. The part values come from ticket 02 and 
 - [x] The build notes list the checks before the compute board is connected: pin order, and 3.3 V, not 5 V, on TXD, RTS and DTR when idle (R9).
 - [x] The build notes describe the U3 rework: lift pin 2, 1N5819HW-7-F between pin and pad, band (cathode) to the pin (R12).
 - [x] A PDF of the schematic is next to it. KiCad's local files are ignored by git.
-- [ ] Jesus has read the schematic and build notes, and says they are enough to build from.
+- [x] Jesus has read the schematic and build notes, and says they are enough to build from. Confirmed on 2026-12-27, after building it.
 - [x] `make check` passes.
 
 ## Proof
