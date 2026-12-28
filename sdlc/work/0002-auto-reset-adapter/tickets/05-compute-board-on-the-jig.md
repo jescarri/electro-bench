@@ -6,13 +6,16 @@ Type: feature
 
 ## What to build
 
-**Needs Jesus:** soldering wires to pads J2 and J6, connecting the board, setting the supply, and the scope probes.
+**Needs Jesus:** the U3 rework, soldering wires to pads J2 and J6, connecting the board, setting the supply, and the scope probes.
 
 The jig resets, flashes and reads the compute board through the adapter and the add-on, with no button touched. The commands, the order of the tests and
 how to change the bench config are in `plan.md` under "Facts for the implementer".
 
 ## Acceptance criteria
 
+- [ ] Before the add-on is connected, U3 is reworked as the build notes describe, with a 1N5819, band to U3's pin 2. The diode-mode readings are written
+      down. What was done differently is corrected in the notes (R10, R12).
+- [ ] Without the add-on, EN (J6) stays at or below 3.6 V while the supply goes from 3.5 to 4.2 V, and the board boots.
 - [ ] The checks from the build notes are repeated with the adapter and add-on together, before the compute board is connected (R9). This applies
       to each adapter that is used: only `A5069RR4` has been checked so far (`hardware/auto-reset/checks.md`).
 - [ ] The compute board runs from a bench supply at 3.5 V through its V_BAT connector, and V_BAT is not connected to the add-on (R7). The D1 Mini is unplugged.
@@ -23,10 +26,10 @@ how to change the bench config are in `plan.md` under "Facts for the implementer
 - [ ] `TestFlashAnd1MBWithin60Seconds` passes 10 times in a row (R5, N5).
 - [ ] `TestEveryResetLogsTheFirstBootLine` passes: 10 resets into firmware and 10 into the bootloader, each with its boot mode (R3, R4).
 - [ ] `TestOpeningThePortDoesNotResetTheBoard` passes (R6).
-- [ ] DTR, RTS, EN and IO0 are captured together during a jig reset of each kind, at 3.5 V. The board is not run at
-      4.2 V before the rework. They meet N1, N2 and R2, checked by the
+- [ ] DTR, RTS, EN and IO0 are captured together during a jig reset of each kind, at 3.5 and 4.2 V. They meet N1, N2 and R2, checked by the
       script from ticket 04. The time between DTR asserted and RTS released is written down.
-- [ ] The test output and captures are in `hardware/auto-reset/results/before-rework/`.
+- [ ] With the adapter powered and one line low, the levels of RTS and DTR are written down, and at most 2 mA flows from either pin (N3).
+- [ ] The test output and captures are in `hardware/auto-reset/results/`.
 - [ ] No Go code changed (N6). Any wiring change is back in the schematic and parts list (R10). `make check` passes.
 
 ## Proof
