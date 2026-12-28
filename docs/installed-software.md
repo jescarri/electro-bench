@@ -38,6 +38,7 @@ Used for the hardware of `0002-auto-reset-adapter`. This table is from that work
 | Name | Version | Source | Why | What it changed | Remove |
 | --- | --- | --- | --- | --- | --- |
 | KiCad | 10.0.9~ubuntu24.04.1 | PPA `kicad/kicad-10.0-releases`; it was already on this machine | The add-on's schematic and `hardware/auto-reset/check.sh` (`0002-auto-reset-adapter`, ticket 03) | the package, its libraries, the PPA | `sudo apt-get remove kicad` |
+| benchctl | commit `5eda01c`, with local changes | <https://github.com/jescarri/benchctl>, built with `make`; run from its own folder, not installed | Drives the generator and the scope for `hardware/auto-reset/bench/` (`0002-auto-reset-adapter`, ticket 04) | `~/.config/benchctl/bench.json`, the list of instruments | delete that file and the repo's folder |
 | ngspice | 42+ds-3build1 | Ubuntu, `apt install ngspice` | Simulates the auto-reset add-on, `hardware/auto-reset/sim/run.sh` (`0002-auto-reset-adapter`, ticket 02) | the package | `sudo apt-get remove ngspice` |
 
 ## Raspberry Pi (`electrobench`)

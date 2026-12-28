@@ -1,0 +1,787 @@
+{
+  "name": "static",
+  "ok": true,
+  "steps": [
+    {
+      "step": 1,
+      "action": "fg.output",
+      "ok": true,
+      "result": {
+        "alias": "fg",
+        "ch": 1,
+        "output": false
+      }
+    },
+    {
+      "step": 2,
+      "action": "fg.output",
+      "ok": true,
+      "result": {
+        "alias": "fg",
+        "ch": 2,
+        "output": false
+      }
+    },
+    {
+      "step": 3,
+      "action": "fg.set",
+      "ok": true,
+      "result": {
+        "channel": 1,
+        "wave": "dc",
+        "freq": 0,
+        "amp_vpp": 0,
+        "amp_vrms": 0,
+        "offset": 3.3,
+        "phase": 0,
+        "high_v": 0,
+        "low_v": 0,
+        "output": false,
+        "load": "hiz",
+        "polarity": "nor"
+      }
+    },
+    {
+      "step": 4,
+      "action": "fg.set",
+      "ok": true,
+      "result": {
+        "channel": 2,
+        "wave": "dc",
+        "freq": 0,
+        "amp_vpp": 0,
+        "amp_vrms": 0,
+        "offset": 3.3,
+        "phase": 0,
+        "high_v": 0,
+        "low_v": 0,
+        "output": false,
+        "load": "hiz",
+        "polarity": "nor"
+      }
+    },
+    {
+      "step": 5,
+      "action": "scope.timebase",
+      "ok": true,
+      "result": {
+        "tdiv": 0.005,
+        "delay": 0,
+        "sample_rate": 100000000,
+        "mem_depth": "7M"
+      }
+    },
+    {
+      "step": 6,
+      "action": "scope.trigger",
+      "ok": true,
+      "result": {
+        "type": "edge",
+        "source": "C4",
+        "mode": "auto",
+        "slope": "rise",
+        "level": 1.64
+      }
+    },
+    {
+      "step": 7,
+      "action": "fg.output",
+      "ok": true,
+      "result": {
+        "alias": "fg",
+        "ch": 1,
+        "output": true
+      }
+    },
+    {
+      "step": 8,
+      "action": "fg.output",
+      "ok": true,
+      "result": {
+        "alias": "fg",
+        "ch": 2,
+        "output": true
+      }
+    },
+    {
+      "step": 9,
+      "action": "wait",
+      "ok": true,
+      "result": {
+        "waited": "800ms"
+      }
+    },
+    {
+      "step": 10,
+      "action": "wait",
+      "ok": true,
+      "result": {
+        "waited": "500ms"
+      }
+    },
+    {
+      "step": 11,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 1,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 3.32,
+            "unit": "V",
+            "raw": "MEAN,3.32E+00"
+          }
+        ],
+        "settings": {
+          "channel": 1,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": true
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.04 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 12,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 2,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 3.33,
+            "unit": "V",
+            "raw": "MEAN,3.33E+00"
+          }
+        ],
+        "settings": {
+          "channel": 2,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.08 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 13,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 3,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 3.31,
+            "unit": "V",
+            "raw": "MEAN,3.31E+00"
+          }
+        ],
+        "settings": {
+          "channel": 3,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.16 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 14,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 4,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 3.27,
+            "unit": "V",
+            "raw": "MEAN,3.27E+00"
+          }
+        ],
+        "settings": {
+          "channel": 4,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.12 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 15,
+      "action": "fg.set",
+      "ok": true,
+      "result": {
+        "channel": 2,
+        "wave": "dc",
+        "freq": 0,
+        "amp_vpp": 0,
+        "amp_vrms": 0,
+        "offset": 0,
+        "phase": 0,
+        "high_v": 0,
+        "low_v": 0,
+        "output": true,
+        "load": "hiz",
+        "polarity": "nor"
+      }
+    },
+    {
+      "step": 16,
+      "action": "wait",
+      "ok": true,
+      "result": {
+        "waited": "500ms"
+      }
+    },
+    {
+      "step": 17,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 1,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": -0.00297,
+            "unit": "V",
+            "raw": "MEAN,-2.97E-03"
+          }
+        ],
+        "settings": {
+          "channel": 1,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": true
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.12 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 18,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 2,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 3.31,
+            "unit": "V",
+            "raw": "MEAN,3.31E+00"
+          }
+        ],
+        "settings": {
+          "channel": 2,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.28 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 19,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 3,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 3.03,
+            "unit": "V",
+            "raw": "MEAN,3.03E+00"
+          }
+        ],
+        "settings": {
+          "channel": 3,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.16 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 20,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 4,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 0.262,
+            "unit": "V",
+            "raw": "MEAN,2.62E-01"
+          }
+        ],
+        "settings": {
+          "channel": 4,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.16 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 21,
+      "action": "fg.set",
+      "ok": true,
+      "result": {
+        "channel": 1,
+        "wave": "dc",
+        "freq": 0,
+        "amp_vpp": 0,
+        "amp_vrms": 0,
+        "offset": 0,
+        "phase": 0,
+        "high_v": 0,
+        "low_v": 0,
+        "output": true,
+        "load": "hiz",
+        "polarity": "nor"
+      }
+    },
+    {
+      "step": 22,
+      "action": "wait",
+      "ok": true,
+      "result": {
+        "waited": "500ms"
+      }
+    },
+    {
+      "step": 23,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 1,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 3.32,
+            "unit": "V",
+            "raw": "MEAN,3.32E+00"
+          }
+        ],
+        "settings": {
+          "channel": 1,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": true
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.04 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 24,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 2,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 3.33,
+            "unit": "V",
+            "raw": "MEAN,3.33E+00"
+          }
+        ],
+        "settings": {
+          "channel": 2,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.08 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 25,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 3,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": -0.026,
+            "unit": "V",
+            "raw": "MEAN,-2.60E-02"
+          }
+        ],
+        "settings": {
+          "channel": 3,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.16 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 26,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 4,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": -0.0253,
+            "unit": "V",
+            "raw": "MEAN,-2.53E-02"
+          }
+        ],
+        "settings": {
+          "channel": 4,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.16 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 27,
+      "action": "fg.set",
+      "ok": true,
+      "result": {
+        "channel": 2,
+        "wave": "dc",
+        "freq": 0,
+        "amp_vpp": 0,
+        "amp_vrms": 0,
+        "offset": 3.3,
+        "phase": 0,
+        "high_v": 0,
+        "low_v": 0,
+        "output": true,
+        "load": "hiz",
+        "polarity": "nor"
+      }
+    },
+    {
+      "step": 28,
+      "action": "wait",
+      "ok": true,
+      "result": {
+        "waited": "500ms"
+      }
+    },
+    {
+      "step": 29,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 1,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 3.32,
+            "unit": "V",
+            "raw": "MEAN,3.32E+00"
+          }
+        ],
+        "settings": {
+          "channel": 1,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": true
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.04 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 30,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 2,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": -0.0047,
+            "unit": "V",
+            "raw": "MEAN,-4.70E-03"
+          }
+        ],
+        "settings": {
+          "channel": 2,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.12 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 31,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 3,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 0.272,
+            "unit": "V",
+            "raw": "MEAN,2.72E-01"
+          }
+        ],
+        "settings": {
+          "channel": 3,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.16 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    },
+    {
+      "step": 32,
+      "action": "scope.measure",
+      "ok": true,
+      "result": {
+        "alias": "scope",
+        "channel": 4,
+        "measurements": [
+          {
+            "name": "mean",
+            "value": 3,
+            "unit": "V",
+            "raw": "MEAN,3.00E+00"
+          }
+        ],
+        "settings": {
+          "channel": 4,
+          "on": true,
+          "vdiv": 1,
+          "offset": -2.5,
+          "coupling": "dc",
+          "probe": 1,
+          "bw_limit": false
+        },
+        "timebase": {
+          "tdiv": 0.005,
+          "delay": 0,
+          "sample_rate": 100000000,
+          "mem_depth": "7M"
+        },
+        "trustworthy": false,
+        "warnings": [
+          "signal spans only 0.08 divisions: low resolution; decrease vdiv"
+        ]
+      }
+    }
+  ],
+  "safe": [
+    {
+      "alias": "fg",
+      "action": "all outputs off"
+    }
+  ],
+  "failed_assertions": 0
+}
