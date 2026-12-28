@@ -31,8 +31,8 @@ an agent cannot do.
 2. Simulate the circuit and settle the part values.  (ticket 02, in parallel with 01)
 3. Draw the schematic and write the parts list and build notes.  (ticket 03)
 4. Solder the add-on and test it alone against a dummy load.  (ticket 04)
-5. Connect the compute board and run the jig's tests.  (ticket 05)
-6. Rework U3 and run the same tests again.  (ticket 06)
+5. Rework U3, connect the compute board and run the jig's tests.  (ticket 05)
+6. Check the reworked board on battery voltages: EN, the 3.3 V rail, U3's reset and the sleep current.  (ticket 06)
 
 ## Facts for the implementer
 
@@ -62,7 +62,7 @@ messages, which has not been measured. The simulation uses 0 to 1 ms.
 **Supply voltage.** 3.5 V on the V_BAT connector until the diode is fitted. EN stays below its 3.6 V limit, and U3 has 0.37 V of margin. Do not feed
 the 3.3 V rail instead: U3 would be unpowered and could hold EN low.
 
-**Diode for the rework.** 1N5819HW-7-F (SOD-123), which Jesus has. It must be a Schottky: a Zener or a silicon diode drops 0.5 to 0.7 V, too close to
+**Diode for the rework.** 1N5819, which Jesus has: through-hole, or the 1N5819HW-7-F (SOD-123). The figures below are for the HW type. It must be a Schottky: a Zener or a silicon diode drops 0.5 to 0.7 V, too close to
 the 0.6 V below which EN has to go. Its leakage flows through R7 (10 kΩ) and lifts EN by 0.1 V per 10 µA. At 4 V it leaks 10 µA typical and 50 µA at
 most at 25 °C, and about 1 mA at 100 °C. For the next board revision, a low-leakage type such as BAT54T1G (SOD-123, at most 2 µA at 25 V) is better.
 
@@ -95,8 +95,8 @@ Flash first. The port-opening test waits until the board stops printing, and nev
 - **The EN delay misses R2's 1 to 25 ms**: the simulation gives 2.0 to 23.4 ms. The short end is with the weakest BSS138, U3 at 30 mA, 1 ms between
   the two USB messages (not measured) and 3.3 V on RTS and DTR. It is 1.0 ms with a 2 ms gap or with 3.1 V, and 0.5 ms with 3.0 V. Noticed on
   the scope (04, 05), and by measuring RTS and DTR to 0.01 V in ticket 04.
-- **U3 pushes harder than the estimated 15 mA**: EN stays above 0.6 V. Noticed on the scope in ticket 05. Mitigation: the simulation goes up
-  to 30 mA, and the dummy load draws about 15 mA before the real board is connected.
+- **The diode is missing, backwards or bypassed**: U3 pushes about 15 mA into the add-on, which is only simulated (up to 30 mA). Noticed by the
+  checks after the rework, before the add-on is connected (05).
 - **A soldering mistake damages the compute board**: noticed in ticket 04. Mitigation: the add-on is tested alone first, and there is no
   connection to V_BAT.
 - **RTS and DTR do not change together when the port opens, or glitch when the adapter is plugged in**: noticed as resets in the port-opening
@@ -105,12 +105,12 @@ Flash first. The port-opening test waits until the board stops printing, and nev
 - **The tests overwrite the compute board's firmware**: mitigation: ticket 05 reads and verifies its whole flash first.
 - **The status LED on GPIO15 silences the boot log**: noticed in ticket 01. If so, R3 and R4 cannot be shown as written, and the work goes back
   to Jesus before anything is built.
-- **EN goes above 3.6 V, and each reset overloads U3, until the rework**: accepted in the spec. Until ticket 06 the bench supply stays at 3.5 V.
-  This narrows N1: before the rework, 4.2 V is proven by the simulation and the dummy load only, not on the compute board.
+- **EN goes above 3.6 V, and each reset overloads U3, until the rework**: the rework comes before the first reset through the jig (05). Until
+  it is checked, the bench supply stays at 3.5 V.
 - **The 1N5819HW leaks too much when warm**: EN or the 3.3 V rail goes above 3.6 V on a full battery. Noticed in ticket 06, which measures both with
   the board warm. Mitigation: replace it with a BAT54T1G.
-- **The rework damages the compute board**: noticed when ticket 06 repeats the tests. Mitigation: the add-on is already proven by then, so a new
-  failure points to the rework.
+- **The rework damages the compute board**: noticed in ticket 05. Mitigation: the add-on has passed its own test by then, and the board is
+  checked without the add-on first.
 
 ## Proof
 
@@ -119,10 +119,10 @@ Flash first. The port-opening test waits until the board stops printing, and nev
     does.
   - **Schematic check**, `hardware/auto-reset/check.sh`: KiCad's electrical rules, and the same parts and connections as the simulated circuit.
     Misses a wrong value that both share.
-  - **benchctl, add-on alone**, `benchctl apply hardware/auto-reset/bench/alone.yaml`: catches soldering faults and wrong parts. Misses the real
+  - **benchctl, add-on alone**, the plans in `hardware/auto-reset/bench/quick/`: catches soldering faults and wrong parts. Misses the real
     board and the real adapter's timing.
-  - **Jig tests on the compute board**, the three Pi tests above and a scope capture of DTR, RTS, EN and IO0: the whole path. Run before and
-    after the rework.
+  - **Jig tests on the compute board**, the three Pi tests above and a scope capture of DTR, RTS, EN and IO0: the whole path. Run on
+    the reworked board.
 - Done when: `make check` passes, all four seams pass, and the three Pi tests pass on the reworked board.
 - Verification: the verifier runs the first two seams itself. For the others it reads the saved captures and test output, and compares them with
   the limits in the spec. Only one person or agent uses the bench at a time.
@@ -133,7 +133,7 @@ Flash first. The port-opening test waits until the board stops printing, and nev
 - Testing only on the compute board: a wiring mistake would then be found with the board connected.
 - Running KiCad and ngspice in `make check`: every machine that builds the jig would need them.
 - Changing the jig to set both lines in one step: it would remove the USB gap, but N6 rules out Go changes.
-- Doing the U3 rework first: the spec has the add-on proven on the board as it is.
+- Testing on the unmodified board first: the original order, changed by Jesus on 2026-12-27 (`spec.md`, Decisions).
 
 ## Deviations
 
@@ -153,3 +153,8 @@ Flash first. The port-opening test waits until the board stops printing, and nev
 - Ticket 02: N2 now counts from EN passing 0.6 V, not from "before EN starts to rise". Jesus changed it on 2026-12-22 (`spec.md`).
 - Ticket 03: the check needs more files than planned: `compare.py`, because the netlist is XML, a symbol library for the connectors, so that they carry the real pin
   names, and `run.sh --circuit`, so that the part values are written down once. The add-on's connectors are P1 to P4, because J2, J3 and J6 are the compute board's.
+- Ticket 04: tested with 2 kΩ from EN and IO0 to 3.3 V, without the 270 Ω to 4.2 V that stood in for U3's push and without the 1 µF. After the rework
+  U3 no longer pushes, and 2 kΩ is a heavier load than the board's 10 kΩ. The generator has DTR on CH1 and RTS on CH2. Three benchctl plans in
+  `bench/quick/` replace `bench/alone.yaml`, because benchctl cannot take a screenshot inside a plan. The unpowered FTDI adapter was plugged in during the test, and
+  about 5.5 mA flowed between DTR and RTS. Jesus accepted the measurements on 2026-12-27. Ticket 05 checks the lines with the adapter powered.
+- Tickets 05 and 06: the U3 rework moves from 06 to the start of 05 (`spec.md`, Decisions).

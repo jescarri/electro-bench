@@ -8,13 +8,12 @@ Type: feature
 
 **Needs Jesus:** soldering, and wiring the instruments.
 
-The add-on is built on perfboard from the schematic and parts list alone. It then passes a test with neither the adapter nor the compute board
-connected. The signal generator plays RTS and DTR, a dummy load stands in for the compute board, and the scope records the result.
+The add-on is built on perfboard from the schematic and parts list alone. It then passes a test without the compute board. The signal generator plays RTS and DTR, a dummy load stands in for the compute board, and the scope records the result.
 
-- **Generator**: CH1 is RTS and CH2 is DTR, 0 to 3.3 V, never outside that range. The two channels keep a fixed phase to each other.
-- **Dummy load**: from a bench supply at 4.2 V, 270 Ω to EN for U3's push of about 15 mA. EN also has 10 kΩ to 3.3 V and 1 µF to GND, and IO0 has
-  10 kΩ to 3.3 V.
-- **Scope**: C1 RTS, C2 DTR, C3 EN, C4 IO0. All grounds are connected together.
+- **Generator**: CH1 is DTR and CH2 is RTS, 0 to 3.3 V, never outside that range. The two channels keep a fixed phase to each other.
+- **Dummy load**: 2 kΩ to 3.3 V on EN and on IO0. U3's push is left out, because the rework ends it before the board is connected (`plan.md`,
+  Deviations).
+- **Scope**: C1 EN, C2 IO0, C3 DTR, C4 RTS. All grounds are connected together.
 
 benchctl (https://github.com/jescarri/benchctl) drives the instruments. Its wiring check sends test signals from the generator, so the plan must not let
 it exceed 3.3 V on the add-on, or must skip it with `verify_wiring: false`.
@@ -22,7 +21,7 @@ it exceed 3.3 V on the add-on, or must skip it with `verify_wiring: false`.
 ## Acceptance criteria
 
 - [ ] Before power, a multimeter shows no short between any two of GND, RTS, DTR, TXD, RXD, EN and IO0, and TXD and RXD each read 1 kΩ end to end.
-- [ ] `benchctl apply hardware/auto-reset/bench/alone.yaml` runs the test, switches the outputs off at the end, and saves its captures in `bench/`.
+- [ ] The benchctl plans in `hardware/auto-reset/bench/quick/` run the test and switch the outputs off at the end. The captures and screenshots are there.
 - [ ] The adapter's RTS and DTR are measured to 0.01 V when idle. Below 3.1 V, R2 is at risk (`plan.md`, Risks).
 - [ ] The captures show R1: RTS alone pulls only EN low, DTR alone only IO0, and both or neither pull nothing low.
 - [ ] A firmware reset and a bootloader reset are captured. EN is below 0.6 V (N1), and stays low 1 to 25 ms after RTS is released (R2).
