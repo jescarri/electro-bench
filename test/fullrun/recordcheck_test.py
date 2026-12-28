@@ -178,6 +178,11 @@ class RecordCheck(unittest.TestCase):
         self.assertEqual((code, report["missing"]), (1, []))
         self.assertIn("ble_connect_failed", report["errors"][0])
 
+    def test_links_that_dropped_while_connecting_are_shown(self):
+        drops = [("ble", "link_dropped", {"attempt": n, "reason": "Failed: le-connection-abort-by-local"}) for n in (1, 2)]
+        code, report = check({"drops": drops, **PARTS})
+        self.assertEqual((code, report["ble_links_dropped_connecting"]), (0, 2))
+
     def test_parts_a_board_does_not_have_are_skipped_and_listed(self):
         parts = {k: v for k, v in PARTS.items() if not k.startswith(("gpio", "ble", "sample"))}
         code, report = check(parts, "--without", "gpio,ble,samples")

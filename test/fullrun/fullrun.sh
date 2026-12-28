@@ -41,7 +41,6 @@ begin() {
 
 finish() {
 	local status=$?
-	rm -f "$retries"
 	[[ -n $run ]] || exit "$status"
 	"$jig" hold release >/dev/null 2>&1 || true
 	out=$root/test/fullrun/out/$run
@@ -256,7 +255,8 @@ if $bluetooth; then
 	waitfor "$pos" 'testfw ready' 15000 "boot before serving" >/dev/null
 	serving=$(ask 'ble-serve a' 'ble serving a as ([0-9a-f:]{17})' 10000)
 	addr=$(field observed.groups.0 <<<"$serving")
-	op ble connect --address "$addr" --timeout-ms 20000 >/dev/null
+	attempts=$(get observed.attempts ble connect --address "$addr" --timeout-ms 20000)
+	((attempts == 1)) || note "ble: the jig connected at attempt $attempts; the links before it dropped"
 	chr() { echo "e1ec7b00-0000-4000-8000-0000000000$1"; }
 	counter=$(get observed.value_hex ble read --characteristic "$(chr 02)")
 	[[ $counter == "$(printf 'counter 1' | od -An -tx1 | tr -d ' \n')" ]] || board_error "the counter reads $counter, not 'counter 1'"

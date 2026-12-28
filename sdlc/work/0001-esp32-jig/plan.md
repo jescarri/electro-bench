@@ -398,3 +398,42 @@ also needs the auto-reset circuit on the FTDI adapter.
   fails on failed jobs, refusals and a safe state that was not reached, but not on another client's mistakes. `n3check.py --gpio` also wants 90 % of the switches of IO27
   that its 200 ms clock allows, and no edges lost by the jig. The full run and the soak build the test firmware again when a source is newer. The ten runs and the two soaks
   pass the stricter checks, and so did a full run on the final scripts (`20261223T165324-25e339a5`).
+- **Ticket 17 needed no Go code** (2026-12-28). The bare WROOM-32E is `compute-board` in the bench config, on the FTDI adapter with the auto-reset add-on of
+  `0002-auto-reset-adapter`. Only its three `gpio` lines were added on the Pi, after `TestTheWiring` passed. It runs the firmware built for `d1_mini_esp32`.
+  The board ran an app that was not flashed through the jig; it was erased without a copy, by Jesus's decision.
+- Evidence for ticket 17 (2026-12-28), on the jig at `4063c74`, whose service code is that of `main`: `make check-pi`'s tests pass, 25 tests, with 20 of 20 resets
+  logged from the first line and no reset in 50 port openings. 1 MB flashes in 36.1 s; 100 presses were at most 1.09 ms off. 10 full runs in a row passed at the first
+  attempt, from `20261228T184759-61cd9fbe` to `20261228T191338-ea4e8fab`, 159 to 167 s each, and the board's Bluetooth link dropped in none. N3 with GPIO: runs
+  `20261228T191720-64fdeff3` (WiFi and MQTT) and `20261228T192936-f6572b34` (Bluetooth LE), 197,629 lines each, none lost or damaged.
+- The swap of ticket 17 (N9): from `compute-board` to `d1-mini-esp32-2` and back, the jig named each board, reset it and logged its first boot line, with the same
+  bench config (SHA-256 compared) and the same `jigd` process. The GPIO wires stayed on the compute board. A released `button` can read active after a reset: the
+  line has no pull-up until the firmware turns on its own.
+- **One flash failed after the ten runs of ticket 17, cause not found** (2026-12-28). In the verifier's full run `20261228T194841-ae8b1006`, about 8 minutes after the
+  boards were swapped, `board.flash` ended with `flash_failed`: esptool's first call connected, and its second got no byte from the chip for 39 s, not even the boot ROM's
+  first line that each reset prints. The jig's own reset right after worked. The kernel logged no USB event. So the chip was not being reset, or its output did not arrive;
+  which one is not known. It did not come back in the next full run (`20261228T195632-6cfe69be`), 16 small flashes, or 142 connects with the jig's esptool options.
+- **A second count of ten stopped at run 3** (ticket 17, 2026-12-28; `repeat-20261228T200741.txt`). In `20261228T201306-d8241bb4`, `ble.connect` linked and lost the board
+  0.3 s later, with `le-connection-abort-by-local` and the WiFi off. The board did not reset. It is the fault ticket 14 already saw on the D1 Mini, and has nothing to do with the
+  failed flash. After the first ten runs, 3 of 5 full runs passed.
+- **Ticket 18 is new** (2026-12-28), and is built on ticket 17's branch and merged by the same MR, at Jesus's request. `ble.connect` tries again when a link drops while
+  connecting, until its time limit, instead of failing at the first. Each dropped link is a `link_dropped` event, and the result has `attempts`. Only `le-connection-abort-by-*` and
+  a link lost while the services are read count as dropped; any other fault ends the connect at once. The full run, the soak and the Pi test no longer retry a connect
+  themselves, and the first two note it in their summary when it took more than one link. "No Go code changed" of ticket 17 still holds for the board: the change is for every board.
+- Two faults that the review of ticket 17 found in the same code are fixed with it: ending a run during a connect took 20 s, and a link lost just before the connect
+  finished was reported as connected. Both were reproduced with the fake BlueZ first.
+- Measured on the WROOM-32E with the WiFi off (ticket 18): before, 4 of 44 connects failed (run `20261228T203113-55df8159`); after, 100 of 100 succeeded, with 19 dropped links,
+  at most three in a row (run `20261228T204236-302ba7a0`).
+- `TestWhatTheBoardDoesIsOnTheTimeline` sometimes fails, on `main` too: a write can reach the timeline before the `connected` event. Not fixed here.
+- About the failed flash above: Jesus says the jig is not firmly fixed and its cables can move, so a loose connection is possible. It is not proven; see the fourth count below.
+- **A third count stopped at run 2** (ticket 17, 2026-12-28; `repeat-20261228T202605.txt`), on the same dropped Bluetooth link (`20261228T202851-22b5251d`). In a loop of
+  connects alone, 4 of 44 dropped (run `20261228T203113-55df8159`). At that rate ten full runs in a row pass about 4 times in 10, so ticket 17's ten runs were counted again after
+  ticket 18, below.
+- **The fourth count, on the jig with ticket 18, stopped at run 7 on a second failed flash** (2026-12-28; `repeat-20261228T210111.txt`). Runs 1 to 6 passed, from
+  `20261228T210058-a9c50624` to `20261228T211506-c77752d2`, and no Bluetooth connect failed. All 25 tests of `make check-pi` passed on the same jig just before. So the ten runs in a row
+  that ticket 17 asks for are those of the first count, on the jig without ticket 18; **ten in a row on the jig with ticket 18 have not been reached**. Closed this way at Jesus's request.
+- What is known of the two failed flashes, cause still open: both were at the full run's `sample-arduino` step, right after the ESP-IDF sample was flashed and booted. The first failed
+  at esptool's second call, the second (`20261228T211759-7be43c38`) at its first, `flash-id`, both with "No serial data received". The second time, the jig then found 456 bytes held in the
+  USB adapter that esptool had not reported (`adapter_reset` on the timeline), and reset the adapter; the board booted normally after it. So the adapter's receive side is a suspect next
+  to a loose wire. Next: repeat ESP-IDF sample then Arduino sample, with EN, IO0 and the adapter's RX on the scope.
+- The 100 connects of ticket 18 ran on the first version of the fix. The final one differs in its error paths and messages, and in forgetting an earlier lost link when it connects; it
+  has the driver tests, the 25 Pi tests and the six full runs, but not the 100 connects again.

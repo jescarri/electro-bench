@@ -3,6 +3,8 @@ package ble
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -327,7 +329,7 @@ func (d *Driver) seen(objs managed) []found {
 
 type connectIn struct {
 	Address   string `json:"address" jsonschema:"the board's Bluetooth address, as ble.scan reports it"`
-	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"to find the board and connect, up to 60000; default 15000"`
+	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"to find the board and connect, up to 60000; default 15000. A link that drops meanwhile is tried again"`
 }
 
 type remoteChar struct {
@@ -345,18 +347,23 @@ type servicesOut struct {
 	Services []remoteService `json:"services"`
 }
 
-func (d *Driver) connect(ctx context.Context, _ *core.Call, in connectIn) (servicesOut, error) {
+type connectOut struct {
+	servicesOut
+	Attempts int `json:"attempts" jsonschema:"links it took; each that dropped before is on the timeline as link_dropped"`
+}
+
+func (d *Driver) connect(ctx context.Context, _ *core.Call, in connectIn) (connectOut, error) {
 	if !addressForm.MatchString(in.Address) {
-		return servicesOut{}, core.BadInput("address: %q is not a Bluetooth address such as 24:0A:C4:12:34:56.", in.Address)
+		return connectOut{}, core.BadInput("address: %q is not a Bluetooth address such as 24:0A:C4:12:34:56.", in.Address)
 	}
 	if in.TimeoutMS == 0 {
 		in.TimeoutMS = 15000
 	}
 	if in.TimeoutMS < 100 || in.TimeoutMS > 60000 {
-		return servicesOut{}, core.BadInput("timeout_ms must be 100 to 60000.")
+		return connectOut{}, core.BadInput("timeout_ms must be 100 to 60000.")
 	}
 	if err := d.onChip(); err != nil {
-		return servicesOut{}, err
+		return connectOut{}, err
 	}
 	d.change.Lock()
 	defer d.change.Unlock()
@@ -369,72 +376,168 @@ func (d *Driver) connect(ctx context.Context, _ *core.Call, in connectIn) (servi
 		on := old.connected
 		old.mu.Unlock()
 		if on {
-			return servicesOut{}, core.Refuse("ble_client_connected", false, "The jig is connected to %s as a client already; disconnect first with ble.disconnect.",
+			return connectOut{}, core.Refuse("ble_client_connected", false, "The jig is connected to %s as a client already; disconnect first with ble.disconnect.",
 				address(old.path)).With("connected", address(old.path))
 		}
 	}
 	done, err := d.useRadio("client")
 	if err != nil {
-		return servicesOut{}, err
+		return connectOut{}, err
 	}
 	defer done()
 	conn, err := d.ready()
 	if err != nil {
-		return servicesOut{}, err
+		return connectOut{}, err
 	}
 	d.scanner.Lock()
 	defer d.scanner.Unlock()
-	// What BlueZ remembers of the board, its services included, may be from other firmware.
-	if err := d.forget(conn, path); err != nil {
-		return servicesOut{}, err
-	}
 	limit := time.Duration(in.TimeoutMS) * time.Millisecond
-	began := time.Now()
-	objs, err := d.discover(ctx, conn, limit, func(objs managed) bool { _, ok := objs[path]; return ok })
-	if err != nil {
-		return servicesOut{}, err
-	}
-	if _, ok := objs[path]; !ok {
-		return servicesOut{}, core.Fail("ble_not_found", "No device %s advertised within %d ms.", strings.ToUpper(in.Address), in.TimeoutMS)
-	}
+	within, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	c := &client{path: path, chars: map[dbus.ObjectPath]string{}, wake: make(chan struct{}),
 		reading: map[dbus.ObjectPath]int{}, early: map[dbus.ObjectPath][]arrived{}, echoes: map[dbus.ObjectPath][]echo{}}
-	d.mu.Lock()
-	d.client = c
-	d.mu.Unlock()
-	fail := func(e *core.Error) (servicesOut, error) {
-		_ = call(conn, path, iDevice+".Disconnect").Err
+	// A new link can be lost before the board has answered on it, so a dropped one is tried again until the time is up.
+	drops, last := 0, dropped("")
+	for {
+		out, err := d.link(within, conn, c)
+		if err == nil {
+			return connectOut{servicesOut: out, Attempts: drops + 1}, nil
+		}
+		if errors.As(err, &last) {
+			drops++
+			d.event("link_dropped", map[string]any{"device": address(path), "attempt": drops, "reason": string(last)})
+			select {
+			case <-within.Done():
+			case <-time.After(linkRest):
+				continue
+			}
+		}
 		d.mu.Lock()
 		if d.client == c {
 			d.client = nil
 		}
 		d.mu.Unlock()
-		return servicesOut{}, e
-	}
-	if err := call(conn, path, iDevice+".Connect").Err; err != nil {
-		e := bluezError(err)
-		if e.Code == "ble_failed" {
-			e = core.Fail("ble_connect_failed", "The jig could not connect to %s: %s", address(path), strings.TrimPrefix(e.Reason, "BlueZ: "))
+		if ctx.Err() != nil {
+			return connectOut{}, ctx.Err()
 		}
-		return fail(e)
+		var fault *core.Error
+		if errors.As(err, &fault) { // a fault of the jig or BlueZ, also when it took longer than the time limit
+			return connectOut{}, fault
+		}
+		notSeen := errors.Is(err, errNotSeen)
+		if drops == 0 && notSeen {
+			return connectOut{}, core.Fail("ble_not_found", "No device %s advertised within %d ms.", strings.ToUpper(in.Address), in.TimeoutMS)
+		}
+		reason := "the services were not known in time"
+		if notSeen {
+			reason = "the board was not seen advertising"
+		}
+		if drops > 0 {
+			dropping := fmt.Sprintf("%d dropped, the last with: %s", drops, string(last))
+			if errors.As(err, &last) {
+				reason = dropping
+			} else {
+				reason = dropping + "; after that " + reason
+			}
+		}
+		return connectOut{}, core.Fail("ble_connect_failed", "No link to %s held within %d ms: %s.", address(path), in.TimeoutMS, reason)
+	}
+}
+
+// linkRest is the pause after a dropped link, before the next try.
+const linkRest = 200 * time.Millisecond
+
+// dropped is a link to the board that was lost while it was being set up, with the reason. The next one may hold.
+type dropped string
+
+func (r dropped) Error() string { return "the link dropped: " + string(r) }
+
+var errNotSeen = errors.New("the board was not seen advertising")
+
+// link finds the board and makes one connection to it, for ble.connect, until ctx ends. A lost link is a dropped error.
+func (d *Driver) link(ctx context.Context, conn *dbus.Conn, c *client) (out servicesOut, err error) {
+	// What BlueZ remembers of the board, its services included, may be from other firmware.
+	if err := d.forget(conn, c.path); err != nil {
+		return servicesOut{}, err
+	}
+	_, err = d.discover(ctx, conn, time.Minute, func(objs managed) bool { _, ok := objs[c.path]; return ok })
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = errNotSeen
+		}
+		return servicesOut{}, err
+	}
+	d.mu.Lock()
+	d.client = c
+	d.mu.Unlock()
+	defer func() {
+		if err != nil { // whatever is left of the link ends, also one that BlueZ is still setting up
+			_ = call(conn, c.path, iDevice+".Disconnect").Err
+		}
+	}()
+	if err := conn.Object(bluez, c.path).CallWithContext(ctx, iDevice+".Connect", dbus.FlagNoAutoStart).Err; err != nil {
+		if ctx.Err() != nil {
+			return servicesOut{}, ctx.Err()
+		}
+		e := bluezError(err)
+		if e.Code != "ble_failed" {
+			return servicesOut{}, e
+		}
+		reason := strings.TrimPrefix(e.Reason, "BlueZ: ")
+		if strings.Contains(reason, "le-connection-abort-by-") {
+			return servicesOut{}, dropped(reason)
+		}
+		return servicesOut{}, core.Fail("ble_connect_failed", "The jig could not connect to %s: %s", address(c.path), reason)
 	}
 	for {
-		var v dbus.Variant
-		if err := call(conn, path, iProps+".Get", iDevice, "ServicesResolved").Store(&v); err != nil {
-			return fail(bluezError(err))
+		dev, err := deviceState(conn, c.path)
+		switch {
+		case err != nil:
+			return servicesOut{}, err
+		case !dev.connected:
+			return servicesOut{}, dropped("lost while the services were read")
 		}
-		if on, _ := v.Value().(bool); on {
+		if dev.resolved {
 			break
 		}
-		if time.Since(began) > limit {
-			return fail(core.Fail("ble_connect_failed", "The services of %s were not resolved within %d ms.", address(path), in.TimeoutMS))
+		select {
+		case <-ctx.Done():
+			return servicesOut{}, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 	c.mu.Lock()
-	c.connected = true
+	c.connected, c.lostAt = true, nil
 	c.mu.Unlock()
-	return d.services(conn, c)
+	out, err = d.services(conn, c)
+	if err == nil {
+		// A link that was lost before connected was set went unnoticed. One lost from here on is noticed by lost.
+		var dev state
+		if dev, err = deviceState(conn, c.path); err == nil && !dev.connected {
+			err = dropped("lost right after the services were known")
+		}
+	}
+	if err != nil {
+		c.mu.Lock()
+		c.connected = false
+		c.mu.Unlock()
+		return servicesOut{}, err
+	}
+	return out, nil
+}
+
+type state struct{ connected, resolved bool }
+
+// deviceState asks BlueZ whether the device is connected and its services are known.
+func deviceState(conn *dbus.Conn, path dbus.ObjectPath) (state, error) {
+	var props map[string]dbus.Variant
+	if err := call(conn, path, iProps+".GetAll", iDevice).Store(&props); err != nil {
+		return state{}, bluezError(err)
+	}
+	var s state
+	s.connected, _ = props["Connected"].Value().(bool)
+	s.resolved, _ = props["ServicesResolved"].Value().(bool)
+	return s, nil
 }
 
 // services lists the board's services as BlueZ has them now.

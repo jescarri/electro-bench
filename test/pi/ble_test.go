@@ -5,7 +5,6 @@ package pi
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,20 +178,18 @@ const testfwService = "e1ec7b00-0000-4000-8000-000000000001"
 
 func testfwChar(n string) string { return "e1ec7b00-0000-4000-8000-0000000000" + n }
 
-// bleConnect connects as the skill tells agents to: a retryable jig error is tried once more. On the Pi 4 a connection sometimes
-// ends with le-connection-abort-by-local (plan, Deviations); each retry is logged, so that it stays visible.
+// bleConnect connects once: the jig itself tries again when a link drops. How many links it took is logged.
 func bleConnect(t *testing.T, j *jigtest.Jig, addr string, into any) {
 	t.Helper()
-	input := fmt.Sprintf(`{"address":%q}`, addr)
-	r := j.Op("ble.connect", input)
-	if !r.OK && r.Status == http.StatusServiceUnavailable && r.Error.Code == "ble_connect_failed" {
-		t.Logf("retrying ble.connect after %s: %s", r.Error.Code, r.Error.Reason)
-		time.Sleep(2 * time.Second)
-		r = j.Op("ble.connect", input)
-	}
+	r := j.Op("ble.connect", fmt.Sprintf(`{"address":%q}`, addr))
 	if !r.OK {
-		t.Fatalf("ble.connect %s: %d %s", input, r.Status, r.Body)
+		t.Fatalf("ble.connect %s: %d %s", addr, r.Status, r.Body)
 	}
+	var link struct{ Attempts int }
+	if err := json.Unmarshal(r.Observed, &link); err != nil || link.Attempts < 1 {
+		t.Fatalf("ble.connect: attempts %d, %v in %s", link.Attempts, err, r.Body)
+	}
+	t.Logf("ble.connect: %d attempt(s)", link.Attempts)
 	if into != nil {
 		if err := json.Unmarshal(r.Observed, into); err != nil {
 			t.Fatalf("ble.connect: %v in %s", err, r.Body)

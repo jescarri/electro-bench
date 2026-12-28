@@ -93,7 +93,9 @@ type BlueZ struct {
 	cache       map[dbus.ObjectPath][]Service // what a device had when it was last connected, as BlueZ keeps it
 	received    []Notification
 	scanError   string
+	scanDelay   time.Duration
 	links       []Link
+	loseListing dbus.ObjectPath // the device that is lost when the objects are listed next
 	connects    int
 }
 
@@ -110,6 +112,10 @@ const (
 	// DropsLate is lost right after its services were resolved. ServicesResolved still says true, as it does in the moment before
 	// BlueZ clears it.
 	DropsLate
+	// DropsListing is lost while the jig lists the services, after it saw them resolved.
+	DropsListing
+	// Refused is no link at all: BlueZ refuses to connect, as with the adapter off.
+	Refused
 )
 
 // NextLinks sets how the next connections to a peripheral go, in order; those after them hold.
@@ -131,6 +137,13 @@ func (b *BlueZ) RefuseScans(dbusError string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.scanError = dbusError
+}
+
+// DelayScans makes StartDiscovery answer only after this long.
+func (b *BlueZ) DelayScans(delay time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.scanDelay = delay
 }
 
 type registration struct {
@@ -335,6 +348,13 @@ func DevicePath(address string) dbus.ObjectPath {
 type root struct{ b *BlueZ }
 
 func (r root) GetManagedObjects() (map[dbus.ObjectPath]map[string]map[string]dbus.Variant, *dbus.Error) {
+	r.b.mu.Lock()
+	lose := r.b.loseListing
+	r.b.loseListing = ""
+	r.b.mu.Unlock()
+	if lose != "" {
+		r.b.set(lose, iDevice, "Connected", false)
+	}
 	r.b.mu.Lock()
 	defer r.b.mu.Unlock()
 	out := map[dbus.ObjectPath]map[string]map[string]dbus.Variant{}
@@ -612,11 +632,22 @@ func (b *BlueZ) Add(p Peripheral) {
 	b.mu.Unlock()
 }
 
+// Remove makes a peripheral stop advertising.
+func (b *BlueZ) Remove(address string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.peripherals, strings.ToUpper(address))
+}
+
 type adapter struct{ b *BlueZ }
 
 func (a adapter) SetDiscoveryFilter(map[string]dbus.Variant) *dbus.Error { return nil }
 
 func (a adapter) StartDiscovery() *dbus.Error {
+	a.b.mu.Lock()
+	delay := a.b.scanDelay
+	a.b.mu.Unlock()
+	time.Sleep(delay)
 	a.b.mu.Lock()
 	if a.b.scanError != "" {
 		defer a.b.mu.Unlock()
@@ -697,6 +728,9 @@ func (d device) Connect() *dbus.Error {
 	if c, _ := d.b.get(d.path, iDevice, "Connected").(bool); c {
 		return dbus.NewError("org.bluez.Error.AlreadyConnected", []any{"Already Connected"})
 	}
+	if link == Refused {
+		return dbus.NewError("org.bluez.Error.NotReady", []any{"Resource Not Ready"})
+	}
 	d.b.set(d.path, iDevice, "Connected", true)
 	switch link {
 	case Drops:
@@ -726,8 +760,13 @@ func (d device) Connect() *dbus.Error {
 		}
 	}
 	d.b.set(d.path, iDevice, "ServicesResolved", true)
-	if link == DropsLate {
+	switch link {
+	case DropsLate:
 		d.b.set(d.path, iDevice, "Connected", false)
+	case DropsListing:
+		d.b.mu.Lock()
+		d.b.loseListing = d.path
+		d.b.mu.Unlock()
 	}
 	return nil
 }
