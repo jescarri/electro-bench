@@ -1,6 +1,6 @@
 # Faults that reviews found and nobody fixed
 
-They stood only in the descriptions of PRs #7, #10 and #31. On 2026-12-29 each was checked again by reading the code of `main` (`0a8861a`).
+Most stood only in the descriptions of PRs #7, #10 and #31. On 2026-12-29 each of those was checked again by reading the code of `main` (`0a8861a`).
 None was reproduced. Line numbers are from that day.
 
 ## First
@@ -19,6 +19,14 @@ None was reproduced. Line numbers are from that day.
   flash did not end within the safe state's time limit. `internal/drivers/board/port.go:397`, `recorder.go:268`
 
 ## Then
+
+Bluetooth LE, from the reviews of the retro of `0001-esp32-jig` on 2026-12-29:
+
+- Writes without response that a board sends right after each other can change places, on the timeline and in the value that is kept: godbus starts each request in
+  its own goroutine. `internal/drivers/ble/device.go:86`
+- When `ble.connect` runs out of time, its error does not always say how many attempts it made, and a time-out inside BlueZ's `Connect` is reported as "the services
+  were not known in time". `internal/drivers/ble/client.go:427`
+- Not tested: BlueZ stopping during `ble.connect`, and the run ending while BlueZ's `Connect` call blocks. `internal/drivers/ble/connect_test.go`
 
 MQTT:
 
