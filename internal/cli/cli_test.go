@@ -318,3 +318,41 @@ func TestASavedLoginIsUsedWithAndWithoutAFinalSlash(t *testing.T) {
 		t.Fatalf("exit %d, %s", exit, out)
 	}
 }
+
+// safe is a driver with fields that hold secrets.
+type safe struct{ horn }
+
+type safeIn struct {
+	Door    int               `json:"door" jsonschema:"which door"`
+	Code    string            `json:"code,omitempty" jig:"secret" jsonschema:"opens it"`
+	Labels  map[string]string `json:"labels,omitempty"`
+	Tickets map[string]string `json:"secret_tickets,omitempty" jig:"secret" jsonschema:"tickets by name"`
+}
+
+func (safe) Name() string { return "safe" }
+func (safe) Operations() []core.Operation {
+	return []core.Operation{core.Op("safe.open", "Open the safe.", func(context.Context, *core.Call, safeIn) (struct{}, error) { return struct{}{}, nil }, core.Hold)}
+}
+
+func TestTheHelpMarksSecretFlagsAndNamesStandardInput(t *testing.T) {
+	b := start(t, safe{})
+	exit, out := b.jig("", "safe", "open", "--help")
+	if exit != 0 {
+		t.Fatal(out)
+	}
+	for l := range strings.Lines(out) {
+		secret := strings.Contains(l, "--code ") || strings.Contains(l, "--secret-tickets ")
+		if marked := strings.Contains(l, "secret:") && strings.Contains(l, "--input -"); secret != marked && strings.Contains(l, "--") {
+			t.Errorf("marked is %v: %s", marked, l)
+		}
+	}
+	if strings.Contains(out, "--input -'") || !strings.Contains(out, "--code string") {
+		t.Errorf("the help is garbled:\n%s", out)
+	}
+	if exit, out := b.take().jig(`{"door":1,"code":"open-sesame"}`, "safe", "open", "--input", "-"); exit != 0 {
+		t.Fatal(out)
+	}
+	if exit, out := b.jig(`{"code":"open-sesame","secret_tickets":{"a":"ticket-one"}}`, "safe", "open", "--input", "-", "--door", "2"); exit != 0 {
+		t.Fatal(out)
+	}
+}

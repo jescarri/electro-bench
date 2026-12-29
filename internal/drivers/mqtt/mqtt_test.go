@@ -472,3 +472,10 @@ func brokerPID(t *testing.T, dir string) int {
 	t.Fatal("no mosquitto runs")
 	return 0
 }
+
+// waitSubscribed waits until an mqtt.subscribe that a test has started is under way.
+func waitSubscribed(t *testing.T, b *bench) {
+	t.Helper()
+	jigtest.Eventually(t, "a subscription", func() bool { return strings.Contains(b.log.String(), "operation=mqtt.subscribe") })
+	time.Sleep(50 * time.Millisecond)
+}
