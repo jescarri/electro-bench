@@ -55,6 +55,8 @@ type Driver struct {
 	device    *device
 	client    *client
 	connected map[dbus.ObjectPath]bool // devices BlueZ reports connected
+	noted     map[dbus.ObjectPath]bool // connected devices whose "connected" event is on the timeline
+	noting    chan struct{}            // closed and replaced when noted gains a device
 	starting  map[string]int           // scans, connections and device starts that run, for the radio
 }
 
@@ -66,7 +68,8 @@ func New(opts Options) *Driver {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	return &Driver{opts: opts, connected: map[dbus.ObjectPath]bool{}, starting: map[string]int{}}
+	return &Driver{opts: opts, connected: map[dbus.ObjectPath]bool{}, noted: map[dbus.ObjectPath]bool{},
+		noting: make(chan struct{}), starting: map[string]int{}}
 }
 
 // Name implements core.Driver.
@@ -383,6 +386,7 @@ func (d *Driver) linked(path dbus.ObjectPath, on bool) {
 		d.connected[path] = true
 	} else {
 		delete(d.connected, path)
+		delete(d.noted, path)
 	}
 	dev, cl := d.device, d.client
 	d.mu.Unlock()
@@ -397,10 +401,42 @@ func (d *Driver) linked(path dbus.ObjectPath, on bool) {
 	}
 	if on {
 		d.event("connected", data)
+		d.mu.Lock()
+		if d.connected[path] { // BlueZ may have stopped meanwhile
+			d.noted[path] = true
+			close(d.noting)
+			d.noting = make(chan struct{})
+		}
+		d.mu.Unlock()
 	} else {
 		d.event("disconnected", data)
 		if cl != nil {
 			cl.lost(path, d.core.Now())
+		}
+	}
+}
+
+// notedLimit is how long a board's request waits for its connection to be on the timeline. BlueZ reports the connection first, so
+// the wait is only for the goroutine that reads the signals; the limit is for a connection BlueZ never reported.
+const notedLimit = 200 * time.Millisecond
+
+// afterConnected returns when the "connected" event of a device is on the timeline, so that what the board does comes after it.
+// An empty path stands for any device: BlueZ does not say who subscribes. The caller must not mark the device connected itself:
+// a request that is handled late would bring back a board that has gone.
+func (d *Driver) afterConnected(path dbus.ObjectPath) {
+	limit := time.NewTimer(notedLimit)
+	defer limit.Stop()
+	for {
+		d.mu.Lock()
+		ok, more := d.noted[path] || path == "" && len(d.noted) > 0, d.noting
+		d.mu.Unlock()
+		if ok {
+			return
+		}
+		select {
+		case <-more:
+		case <-limit.C:
+			return
 		}
 	}
 }
@@ -411,7 +447,7 @@ func (d *Driver) bluezGone() {
 	defer d.change.Unlock()
 	d.mu.Lock()
 	active := d.device != nil || d.client != nil
-	d.connected = map[dbus.ObjectPath]bool{}
+	d.connected, d.noted = map[dbus.ObjectPath]bool{}, map[dbus.ObjectPath]bool{}
 	d.mu.Unlock()
 	if active {
 		d.event("failed", map[string]any{"reason": "BlueZ (bluetoothd) stopped."})
