@@ -9,7 +9,7 @@ Decided with Jesus one by one.
 Changed:
 
 - **Review findings were lost.** #7, #10 and #31 listed about 25 faults that they did not fix, only in their descriptions, and nobody read those again. `REVIEW.md` rule:
-  they go in `sdlc/inbox/`. The old ones, checked against `main`, are in `sdlc/inbox/review-leftovers.md`.
+  they go in `sdlc/inbox/`. The old ones, checked against `main`, are in `sdlc/work/0003-review-leftovers/intent.md`.
 - **A flaky test stood for a week**, reported in #14 and #31: `TestWhatTheBoardDoesIsOnTheTimeline` failed 24 of 200 times under load. The cause was in the driver, which
   handled a board's connection, requests and disconnection in goroutines without an order. They are now handled as they arrive; 0 of 200. The first fix, a wait, made new
   ordering faults: the code review found them, the tests did not.
