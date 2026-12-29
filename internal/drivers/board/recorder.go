@@ -27,8 +27,10 @@ type chunk struct {
 	pos   int64
 	data  []byte
 	at    core.Time     // when it arrived
+	run   core.RunRef   // the run that it arrived in
 	last  bool          // with flush: nothing more will come for this run
 	flush chan struct{} // closed when everything before it is recorded; no data
+	end   bool          // the recorder ends here; no data
 }
 
 // segment says where in the current run's record a part of the serial log is.
@@ -43,6 +45,7 @@ type segment struct {
 type recorder struct {
 	core  *core.Core
 	queue chan chunk
+	quit  chan struct{} // closed when the driver stops; what comes later is dropped
 	done  chan struct{}
 
 	mu       sync.Mutex
@@ -54,7 +57,7 @@ type recorder struct {
 }
 
 func newRecorder(c *core.Core) *recorder {
-	r := &recorder{core: c, queue: make(chan chunk, 8192), done: make(chan struct{}), changed: make(chan struct{})}
+	r := &recorder{core: c, queue: make(chan chunk, 8192), quit: make(chan struct{}), done: make(chan struct{}), changed: make(chan struct{})}
 	go r.save()
 	return r
 }
@@ -71,7 +74,10 @@ func (r *recorder) add(board string, p []byte) {
 	}
 	r.wake()
 	r.mu.Unlock()
-	r.queue <- chunk{board: board, pos: pos, data: data, at: r.core.Now()}
+	select {
+	case r.queue <- chunk{board: board, pos: pos, data: data, at: r.core.Now(), run: r.core.CurrentRun()}:
+	case <-r.quit:
+	}
 }
 
 // wake tells everyone waiting to look again. r.mu is held.
@@ -147,13 +153,14 @@ func (r *recorder) save() {
 	var linePos int64
 	var lineAt core.Time // when its first byte arrived
 	var board string
+	var run core.RunRef // the run that the line belongs to
 	// emit puts the line on the timeline. A line that has not ended is kept back while it ends in the middle of a
 	// secret, unless force is set.
 	emit := func(ended, force bool) {
 		if len(line) == 0 {
 			return
 		}
-		secrets := r.core.Secrets()
+		secrets := run.Secrets()
 		if n := startOfSecret(line, secrets); n > 0 && !ended {
 			if !force {
 				return
@@ -165,24 +172,28 @@ func (r *recorder) save() {
 		}
 		data := map[string]any{"board": board, "position": linePos, "received_at": lineAt}
 		addText(data, line)
-		r.core.Event("serial", "line", data)
+		run.Event("serial", "line", data)
 		line = line[:0]
 	}
 	idle := time.NewTimer(lineIdle)
 	defer idle.Stop()
 	failed := false
+	quit := r.quit
 	for {
 		var c chunk
-		var ok bool
 		select {
-		case c, ok = <-r.queue:
-			if !ok {
-				emit(false, true)
-				return
-			}
+		case c = <-r.queue:
+		case <-quit: // record what is in the queue, then end
+			quit = nil
+			go func() { r.queue <- chunk{end: true} }()
+			continue
 		case <-idle.C:
 			emit(false, true) // a prompt has no line end
 			continue
+		}
+		if c.end {
+			emit(false, true)
+			return
 		}
 		if c.flush != nil {
 			emit(false, c.last)
@@ -190,17 +201,17 @@ func (r *recorder) save() {
 			continue
 		}
 		file := "serial-" + c.board + ".log"
-		run, offset, err := r.core.Record(file, c.data)
+		id, offset, err := c.run.Record(file, c.data)
 		if err != nil && !failed {
-			r.core.Event("serial", "record_failed", map[string]any{"position": c.pos, "error": err.Error()})
+			c.run.Event("serial", "record_failed", map[string]any{"position": c.pos, "error": err.Error()})
 		}
 		failed = err != nil
-		if run != "" && err == nil {
-			r.addSegment(segment{run: run, file: file, pos: c.pos, start: offset, size: int64(len(c.data))})
+		if id != "" && err == nil {
+			r.addSegment(segment{run: id, file: file, pos: c.pos, start: offset, size: int64(len(c.data))})
 		}
-		if c.board != board {
+		if c.board != board || c.run != run { // a line belongs to one board and one run
 			emit(false, true)
-			board = c.board
+			board, run = c.board, c.run
 		}
 		for i, b := range c.data {
 			if len(line) == 0 {
@@ -253,20 +264,26 @@ func (r *recorder) flush(ctx context.Context, last bool) error {
 	done := make(chan struct{})
 	select {
 	case r.queue <- chunk{flush: done, last: last}:
+	case <-r.done:
+		return errStopped
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	select {
 	case <-done:
 		return nil
+	case <-r.done:
+		return errStopped
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-// close ends the recorder. Nothing may be added after it.
+var errStopped = errors.New("the serial log has stopped")
+
+// close ends the recorder. What is added after it is dropped.
 func (r *recorder) close() {
-	close(r.queue)
+	close(r.quit)
 	<-r.done
 }
 

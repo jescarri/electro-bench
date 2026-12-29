@@ -94,6 +94,7 @@ type connection struct {
 	lent   string        // who has the port now, if not the recorder
 	why    *core.Error   // why there is no port
 	kick   chan struct{} // asks for a look at the USB devices now
+	closed bool          // the driver has stopped, so the port stays closed
 }
 
 func (c *connection) run(ctx context.Context) {
@@ -151,6 +152,9 @@ func (c *connection) look() {
 	board, usb, why := c.find()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
 	if c.port != nil && (why != nil || c.board != board || c.usb.Dev != usb.Dev || isClosed(c.reader)) {
 		c.disconnect()
 		c.event("disconnected", map[string]any{"board": c.board.ID})
@@ -400,9 +404,12 @@ func (c *connection) takeBack() error {
 	c.mu.Unlock()
 	for try := 0; ; try++ {
 		c.look()
+		c.mu.Lock()
+		closed := c.closed
+		c.mu.Unlock()
 		if _, why := c.state(""); why == nil {
 			return nil
-		} else if try == 10 {
+		} else if try == 10 || closed {
 			return why
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -415,5 +422,6 @@ func (c *connection) stop() {
 	if c.port != nil {
 		c.disconnect()
 	}
+	c.closed = true
 	c.why = core.Fail("service_stopping", "The jig's service is stopping.")
 }
