@@ -3,7 +3,8 @@
 
 A PR on top of another branch is merged into that branch, and never reaches the default branch when that one was merged first
 (PR #13). Reads a tool-call JSON on stdin; exit 0 allows, exit 2 blocks, and Claude Code then shows stderr to the agent.
-It looks at `gh pr create` and `gh pr edit` only. Without --base, gh takes the default branch.
+It looks at `gh pr create`, `new` and `edit`, and at `gh api` calls on pulls with a base field. Without --base, gh takes the default branch.
+It is a reminder, not a wall: a base inside a script or a variable is not seen.
 """
 import json
 import pathlib
@@ -12,26 +13,39 @@ import shlex
 import sys
 
 
+HEREDOC = re.compile(r"(<<-?[ \t]*(['\"]?)(\w+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3(?=\n|$)", re.S)
+
+
 def bases(command):
-    """The --base values of every `gh pr create` or `gh pr edit` in a shell command."""
+    """The bases that the gh commands in a shell command give to a pull request."""
+    command = HEREDOC.sub(r"\1", command)  # the text of a heredoc is no command
     lexer = shlex.shlex(command.replace("\\\n", " ").replace("\n", " ; "), posix=True, punctuation_chars=";&|()")
     lexer.whitespace_split = True
     lexer.commenters = ""
     try:
         words = list(lexer)
-    except ValueError:  # an unclosed quote, such as an apostrophe in a heredoc
-        words = command.split()
-    found, inside = [], False
-    for i, word in enumerate(words):
-        if words[i:i + 2] == ["gh", "pr"] and words[i + 2:i + 3] in (["create"], ["edit"]):
-            inside = True
-        elif word and set(word) <= set(";&|()"):
-            inside = False
-        elif inside and word in ("--base", "-B"):
-            found += words[i + 1:i + 2]
-        elif inside and (m := re.match(r"(?:--base=|-B=?)(.+)", word)):
-            found.append(m[1])
+    except ValueError:  # an unclosed quote
+        words = [w.strip("'\"") for w in command.split()]
+    found, gh = [], []
+    for word in [*words, ";"]:
+        if word and set(word) <= set(";&|()"):
+            found += of_gh(gh)
+            gh = []
+        elif gh or word == "gh":
+            gh.append(word)
     return found
+
+
+def of_gh(words):
+    """The bases in the words of one gh command."""
+    if "api" in words:
+        if not any(re.search(r"/pulls\b", w) for w in words):
+            return []
+        return [m[1] for w in words if (m := re.fullmatch(r"(?:-[fF]|--(?:raw-)?field=)?base=(.+)", w))]
+    if "pr" not in words or not {"create", "new", "edit"} & set(words[words.index("pr"):][1:2]):
+        return []
+    found = [after for word, after in zip(words, words[1:]) if word in ("--base", "-B")]
+    return found + [m[1] for w in words if (m := re.fullmatch(r"(?:--base=|-B=?)(.+)", w))]
 
 
 def main():
