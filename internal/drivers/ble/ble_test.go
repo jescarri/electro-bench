@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jescarri/electro-bench/internal/cli"
@@ -157,6 +159,120 @@ func TestWhatTheBoardDoesIsOnTheTimeline(t *testing.T) {
 		`read {"characteristic":"6e400003-b5a3-f393-e0a9-e50e24dcca9e","device":"24:0A:C4:00:00:01","offset":2,"service":"6e400001-b5a3-f393-e0a9-e50e24dcca9e","value":"llo","value_hex":"6c6c6f"}`,
 		`disconnected {"device":"24:0A:C4:00:00:01","role":"device"}`,
 	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("timeline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// keepBusy keeps every processor busy until the test ends, so that goroutines that race come out in the wrong order more often.
+func keepBusy(t *testing.T) {
+	t.Helper()
+	busy, stop := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	t.Cleanup(func() { stop(); wg.Wait() })
+	for range 4 * runtime.GOMAXPROCS(0) {
+		wg.Go(func() {
+			for busy.Err() == nil {
+				runtime.Gosched()
+			}
+		})
+	}
+}
+
+// A board may write or subscribe in the same moment as it connects. The timeline then still shows the connection first.
+func TestAConnectionComesBeforeWhatTheBoardDoes(t *testing.T) {
+	b := start(t, fakebluez.Options{})
+	j := b.Take()
+	j.Observe("ble.device-start", heartRate, nil)
+	keepBusy(t)
+	want := []string{"advertising <nil>"}
+	for i := range 50 {
+		addr := fmt.Sprintf("24:0A:C4:00:01:%02X", i)
+		b.bluez.Central(addr)
+		want = append(want, "connected "+addr)
+		if i%2 == 0 {
+			if err := b.bluez.Write(addr, "2a39", []byte{1}, true); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, "write "+addr)
+		} else {
+			if err := b.bluez.Subscribe("2a37", true); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, "subscribed <nil>") // BlueZ does not say who subscribes
+		}
+	}
+	var got []string
+	for _, e := range events(t, j, "ble") {
+		got = append(got, fmt.Sprintf("%s %v", e.Type, e.Data["device"]))
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("timeline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A board may send its last writes without waiting and drop the link at once. They keep their order, and come before the disconnection.
+func TestWritesKeepTheirOrderUntilTheBoardGoes(t *testing.T) {
+	b := start(t, fakebluez.Options{})
+	j := b.Take()
+	j.Observe("ble.device-start", heartRate, nil)
+	keepBusy(t)
+	want := []string{"advertising <nil>"}
+	for range 30 {
+		b.bluez.Central(board)
+		want = append(want, "connected <nil>")
+		for i := range 5 {
+			if err := b.bluez.Command(board, "2a39", []byte{byte(i)}); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, fmt.Sprintf("write %02x", i))
+		}
+		b.bluez.Gone(board)
+		want = append(want, "disconnected <nil>")
+	}
+	var got []string
+	jigtest.Eventually(t, "every disconnection is on the timeline", func() bool {
+		got = nil
+		gone := 0
+		for _, e := range events(t, j, "ble") {
+			got = append(got, fmt.Sprintf("%s %v", e.Type, e.Data["value_hex"]))
+			if e.Type == "disconnected" {
+				gone++
+			}
+		}
+		return gone == 30
+	})
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("timeline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A request that the D-Bus library refuses never takes its turn. Those behind it still keep their order.
+func TestARefusedRequestHoldsUpNoOrder(t *testing.T) {
+	b := start(t, fakebluez.Options{})
+	j := b.Take()
+	j.Observe("ble.device-start", heartRate, nil)
+	b.bluez.Central(board)
+	want := []string{"advertising <nil>", "connected <nil>"}
+	for i := range 20 {
+		if i%10 == 0 {
+			if err := b.bluez.Malformed("2a39"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := b.bluez.Command(board, "2a39", []byte{byte(i)}); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, fmt.Sprintf("write %02x", i))
+	}
+	var got []string
+	jigtest.Eventually(t, "every write is on the timeline", func() bool {
+		got = nil
+		for _, e := range events(t, j, "ble") {
+			got = append(got, fmt.Sprintf("%s %v", e.Type, e.Data["value_hex"]))
+		}
+		return len(got) >= len(want)
+	})
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("timeline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

@@ -14,6 +14,8 @@ Read by `sdlc-review`. It reports three axes separately: **Conformance** (this f
 
 - A part, value or rating in a schematic or parts list that is in neither the spec nor the plan is listed in the MR description as a choice for
   Jesus to confirm. Not listed: important.
+- A review finding that is left unfixed, `pre_existing` ones included, is in a file in `sdlc/inbox/` on the same branch, with its place in the code. In the MR description
+  alone it is lost after the merge. Missing: important.
 
 ## Security exclusions
 

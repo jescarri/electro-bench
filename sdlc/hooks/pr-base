@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""sdlc/hooks/pr-base: a pull request goes to the default branch.
+
+A PR on top of another branch is merged into that branch, and never reaches the default branch when that one was merged first
+(PR #13). Reads a tool-call JSON on stdin; exit 0 allows, exit 2 blocks, and Claude Code then shows stderr to the agent.
+It looks at `gh pr create`, `new` and `edit`, and at `gh api` calls on pulls with a base field. Without --base, gh takes the default branch.
+It is a reminder, not a wall: a base inside a script or a variable is not seen.
+"""
+import json
+import pathlib
+import re
+import shlex
+import sys
+
+
+HEREDOC = re.compile(r"(<<-?[ \t]*(?:\\|(['\"]))?([^\s'\"<>;&|()]+)(?(2)\2)[^\n]*\n)(?:.*?\n)??[ \t]*\3(?=\n|\)|$)", re.S)
+
+
+def bases(command):
+    """The bases that the gh commands in a shell command give to a pull request."""
+    command = HEREDOC.sub(r"\1", command)  # the text of a heredoc is no command
+    # Nor is a comment. Quotes inside "$(...)" can hide where one starts, so the command is also read with only whole lines removed.
+    whole = re.sub(r"(?m)^\s*#.*$", "", command)
+    command = re.sub(r"""('[^']*'|"(?:\\.|[^"\\])*")|(?<!\S)#[^\n]*""", lambda m: m[1] or "", command, flags=re.S)
+    return in_words(command) + in_words(whole)
+
+
+def in_words(command):
+    """The bases in a shell command without heredocs and comments."""
+    command = re.sub(r"\d*[<>]&\d", " ", command)
+    lexer = shlex.shlex(command.replace("\\\n", " ").replace("\n", " ; "), posix=True, punctuation_chars=";&|()<>")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = list(lexer)
+    except ValueError:  # an unclosed quote
+        words = [w.strip("'\"") for w in command.split()]
+    found, gh = [], []
+    for word in [*words, ";"]:
+        if word and set(word) <= set(";&|()"):
+            found += of_gh(gh)
+            gh = []
+        elif gh or word.rpartition("/")[2] == "gh":
+            gh.append(word)
+    return found
+
+
+def of_gh(words):
+    """The bases in the words of one gh command."""
+    if "api" in words:
+        if not any(re.search(r"/pulls\b", w) for w in words):
+            return []
+        return [m[1] for w in words if (m := re.fullmatch(r"(?:-[fF]|--(?:raw-)?field=)?base=(.+)", w))]
+    rest = words[1:]
+    while rest and re.match(r"pr$|-R|--repo\b", rest[0]):
+        rest = rest[2 if rest[0] in ("-R", "--repo") else 1:]
+    if "pr" not in words or rest[:1] not in (["create"], ["new"], ["edit"]):
+        return []
+    found = [after for word, after in zip(words, words[1:]) if re.fullmatch(r"--base|-[a-zA-Z]*B", word)]
+    return found + [m[1] for w in words if (m := re.fullmatch(r"(?:--base=|-B=?)(.+)", w))]
+
+
+def main():
+    config = pathlib.Path(__file__).resolve().parent.parent / "config.yml"
+    m = re.search(r"^default_branch:\s*(\S+)", config.read_text(), re.M)
+    default = m[1] if m else "main"
+    command = json.load(sys.stdin).get("tool_input", {}).get("command", "")
+    wrong = [b for b in bases(command) if b != default]
+    if wrong:
+        print(f"pr-base: the base of a PR is {default}, not {wrong[0]}. When it needs another PR first, say so at the top of its description.",
+              file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

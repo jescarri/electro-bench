@@ -45,7 +45,7 @@ One client holds the jig at a time. Anything that changes something needs the ho
    `.bin`: see [the upload guide](../../docs/upload-guide.md) for PlatformIO, ESP-IDF and Arduino.
 2. **Check the chip.** `jig board status` gives `chip` (`esp32`, `esp8266`, ...). A build for another chip is refused before anything
    is written (`chip_mismatch`, exit 4).
-3. **Upload**: `jig bundle upload <project folder> [--env <platformio env>]`. It prints `bundle`, the ID: the same build gives the same ID.
+3. **Upload**, with the jig taken (`jig hold take`; `no_hold` otherwise): `jig bundle upload <project folder> [--env <platformio env>]`. It prints `bundle`, the ID: the same build gives the same ID.
 4. **Flash**: `jig board flash --bundle <id> --wait`. It runs as a job: with `--wait` the CLI waits for its end and prints the job with
    its `result`, or its `error`. The result has `position`: the serial log of the boot after the flash starts there. Without `--wait`
    it prints the job at its start (`state: running`); wait for it with `jig job wait --job <job>`. Add `--erase` to erase the whole
@@ -72,7 +72,7 @@ The answer says which, so you never have to guess:
 | --- | --- | --- |
 | `"ok": false`, exit 1 | the jig could not act: `board_not_connected`, `flash_failed`, `ble_bluez_stopped`, ... | read `reason`; retry if `retryable`, else tell the person at the bench. Do not blame the firmware |
 | exit 3 | the jig is unreachable | check the address and the network |
-| exit 4 | refused: no valid token, someone else holds the jig (`held`), the board is busy flashing, or a mode or chip conflict | read `reason` |
+| exit 4 | refused: no valid token, you have not taken the jig (`no_hold`), someone else holds the jig (`held`), the board is busy flashing, or a mode or chip conflict | read `reason` |
 | exit 2 | your input was wrong | fix the command |
 | `"ok": true` | the jig did it, and `observed` is what happened | judge it |
 

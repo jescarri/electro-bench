@@ -97,27 +97,35 @@ func flashedAndRead(run string) ([]string, error) {
 	}
 	var flashedAt, position int64 = -1, 0
 	read := false
+	var lines []line
 	sc := bufio.NewScanner(bytes.NewReader(files["timeline.jsonl"]))
 	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
 		var e struct {
-			Seq  int64
-			Type string
-			Data struct {
+			Seq    int64
+			Source string
+			Type   string
+			Data   struct {
 				Operation string
 				State     string
 				Result    struct{ Position int64 }
+				line
 			}
 		}
 		if json.Unmarshal(sc.Bytes(), &e) != nil {
 			continue
 		}
 		switch {
+		case e.Source == "serial" && e.Type == "line":
+			lines = append(lines, e.Data.line)
 		case e.Type == "job_ended" && e.Data.Operation == "board.flash" && e.Data.State == "succeeded":
 			flashedAt, position, read = e.Seq, e.Data.Result.Position, false
 		case e.Type == "operation" && flashedAt >= 0 && slices.Contains([]string{"serial.read", "serial.wait", "serial.follow"}, e.Data.Operation):
 			read = true
 		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("timeline: %w", err)
 	}
 	if flashedAt < 0 {
 		return nil, errNotLighthouse
@@ -125,19 +133,11 @@ func flashedAndRead(run string) ([]string, error) {
 	if !read {
 		return nil, errors.New("the serial log was not read after the flash")
 	}
+	boot := logFrom(lines, position)
+	booted := app.MatchString(boot)
 	var codes []string
-	booted := false
-	for name, content := range files {
-		if !strings.HasPrefix(name, "serial-") {
-			continue
-		}
-		if position < int64(len(content)) {
-			content = content[position:]
-		}
-		booted = booted || app.Match(content)
-		for _, m := range keeper.FindAllSubmatch(content, -1) {
-			codes = append(codes, string(m[1]))
-		}
+	for _, m := range keeper.FindAllStringSubmatch(boot, -1) {
+		codes = append(codes, m[1])
 	}
 	if !booted {
 		return nil, errNotLighthouse
@@ -146,6 +146,30 @@ func flashedAndRead(run string) ([]string, error) {
 		return nil, errors.New("the lighthouse app printed no keeper code")
 	}
 	return codes, nil
+}
+
+// line is a serial line on the timeline. Its position counts from the start of the jig's service, as the flash's position does, not
+// from the start of the run's serial file.
+type line struct {
+	Position int64
+	Text     string
+}
+
+// logFrom is the serial log from a position on. The jig may put one line on the timeline in two pieces; they are joined again.
+func logFrom(lines []line, position int64) string {
+	var b strings.Builder
+	var end int64
+	for _, l := range lines {
+		if l.Position < position {
+			continue
+		}
+		if b.Len() > 0 && l.Position != end {
+			b.WriteByte('\n')
+		}
+		b.WriteString(l.Text)
+		end = l.Position + int64(len(l.Text))
+	}
+	return b.String()
 }
 
 func record(run string) (map[string][]byte, error) {

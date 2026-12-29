@@ -1,7 +1,7 @@
 # Upload guide: from a build to a bundle
 
 The jig flashes **bundles**: the images of one build, their flash offsets and the target chip. `jig bundle upload` makes the bundle from
-the build output on your machine and uploads it:
+the build output on your machine and uploads it. Take the jig first with `jig hold take`; without the hold, the upload is refused (`no_hold`):
 
     jig bundle upload <project folder> [--env <name>] [--build-dir <folder>]
 

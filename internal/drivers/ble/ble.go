@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,8 @@ type Driver struct {
 	change  sync.Mutex // held while a role starts or stops; taken before mu
 	radio   sync.Mutex // held while the driver works out and claims what it uses the radio for; taken before mu
 	scanner sync.Mutex // one scan at a time
+	turns   *turns     // the requests of a board, in order
+	dialing sync.Mutex // held while a connection to D-Bus is made; taken before mu
 
 	mu        sync.Mutex
 	conn      *dbus.Conn
@@ -66,7 +69,7 @@ func New(opts Options) *Driver {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	return &Driver{opts: opts, connected: map[dbus.ObjectPath]bool{}, starting: map[string]int{}}
+	return &Driver{opts: opts, turns: newTurns(), connected: map[dbus.ObjectPath]bool{}, starting: map[string]int{}}
 }
 
 // Name implements core.Driver.
@@ -97,17 +100,20 @@ func (d *Driver) adapterPath() dbus.ObjectPath {
 
 // bus returns the connection to D-Bus, and makes one when there is none.
 func (d *Driver) bus() (*dbus.Conn, error) {
+	d.dialing.Lock()
+	defer d.dialing.Unlock()
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.conn != nil && d.conn.Connected() {
-		return d.conn, nil
+	conn := d.conn
+	d.mu.Unlock()
+	if conn != nil && conn.Connected() {
+		return conn, nil
 	}
-	var conn *dbus.Conn
+	// mu is not held from here on: received takes it, and the replies to the calls below come after what received handles.
 	var err error
 	if d.opts.Bus == "" {
-		conn, err = dbus.ConnectSystemBus()
+		conn, err = dbus.ConnectSystemBus(dbus.WithIncomingInterceptor(d.received))
 	} else {
-		conn, err = dbus.Connect(d.opts.Bus)
+		conn, err = dbus.Connect(d.opts.Bus, dbus.WithIncomingInterceptor(d.received))
 	}
 	if err != nil {
 		return nil, core.Broken("ble_no_dbus", "The jig cannot reach D-Bus, through which it talks to BlueZ: %v", err)
@@ -124,8 +130,10 @@ func (d *Driver) bus() (*dbus.Conn, error) {
 	}
 	ch := make(chan *dbus.Signal, 1000)
 	conn.Signal(ch)
-	go d.signals(conn, ch)
+	go d.signals(ch)
+	d.mu.Lock()
 	d.conn = conn
+	d.mu.Unlock()
 	return conn, nil
 }
 
@@ -326,57 +334,82 @@ func address(path dbus.ObjectPath) string {
 	return strings.ReplaceAll(s, "_", ":")
 }
 
-// signals puts what BlueZ reports on the timeline: connections, disconnections, notifications, and BlueZ stopping.
-func (d *Driver) signals(conn *dbus.Conn, ch chan *dbus.Signal) {
-	for s := range ch {
-		switch s.Name {
-		case "org.freedesktop.DBus.NameOwnerChanged":
-			if len(s.Body) == 3 && s.Body[0] == bluez && s.Body[2] == "" {
-				d.bluezGone()
+// received puts what BlueZ reports on the timeline: connections, disconnections and notifications. godbus calls it for each message
+// in the order of arrival, before it passes the message on, so what a board does comes after its connection. It must not call
+// D-Bus, whose replies wait for it, or take a lock that is held during such a call.
+func (d *Driver) received(m *dbus.Message) {
+	iface, _ := m.Headers[dbus.FieldInterface].Value().(string)
+	member, _ := m.Headers[dbus.FieldMember].Value().(string)
+	if m.Type == dbus.TypeMethodCall && iface == iChar && slices.Contains(requests, member) {
+		d.turns.join(m)
+	}
+	if m.Type != dbus.TypeSignal {
+		return
+	}
+	from, _ := m.Headers[dbus.FieldPath].Value().(dbus.ObjectPath)
+	switch iface + "." + member {
+	case "org.freedesktop.DBus.NameOwnerChanged":
+		if bluezStopped(m.Body) {
+			d.mu.Lock()
+			d.connected = map[dbus.ObjectPath]bool{}
+			d.mu.Unlock()
+		}
+	case iObjects + ".InterfacesAdded":
+		if len(m.Body) == 2 {
+			path, _ := m.Body[0].(dbus.ObjectPath)
+			ifaces, _ := m.Body[1].(map[string]map[string]dbus.Variant)
+			if on, _ := ifaces[iDevice]["Connected"].Value().(bool); on && d.ours(path) {
+				d.linked(path, true)
 			}
-		case iObjects + ".InterfacesAdded":
-			if len(s.Body) == 2 {
-				path, _ := s.Body[0].(dbus.ObjectPath)
-				ifaces, _ := s.Body[1].(map[string]map[string]dbus.Variant)
-				if on, _ := ifaces[iDevice]["Connected"].Value().(bool); on && d.ours(path) {
-					d.linked(path, true)
-				}
+		}
+	case iObjects + ".InterfacesRemoved":
+		if len(m.Body) == 2 {
+			path, _ := m.Body[0].(dbus.ObjectPath)
+			ifaces, _ := m.Body[1].([]string)
+			if slices.Contains(ifaces, iDevice) {
+				d.linked(path, false)
 			}
-		case iObjects + ".InterfacesRemoved":
-			if len(s.Body) == 2 {
-				path, _ := s.Body[0].(dbus.ObjectPath)
-				ifaces, _ := s.Body[1].([]string)
-				for _, i := range ifaces {
-					if i == iDevice {
-						d.linked(path, false)
-					}
-				}
+		}
+	case iProps + ".PropertiesChanged":
+		if len(m.Body) < 2 || !d.ours(from) {
+			return
+		}
+		of, _ := m.Body[0].(string)
+		changed, _ := m.Body[1].(map[string]dbus.Variant)
+		switch of {
+		case iDevice:
+			if v, ok := changed["Connected"]; ok {
+				on, _ := v.Value().(bool)
+				d.linked(from, on)
 			}
-		case iProps + ".PropertiesChanged":
-			if len(s.Body) < 2 || !d.ours(s.Path) {
-				continue
-			}
-			iface, _ := s.Body[0].(string)
-			changed, _ := s.Body[1].(map[string]dbus.Variant)
-			switch iface {
-			case iDevice:
-				if v, ok := changed["Connected"]; ok {
-					on, _ := v.Value().(bool)
-					d.linked(s.Path, on)
-				}
-			case iChar:
-				if v, ok := changed["Value"]; ok {
-					value, _ := v.Value().([]byte)
-					d.notified(s.Path, value)
-				}
+		case iChar:
+			if v, ok := changed["Value"]; ok {
+				value, _ := v.Value().([]byte)
+				d.notified(from, value)
 			}
 		}
 	}
-	_ = conn
+}
+
+// bluezStopped says whether the body of a NameOwnerChanged signal means that BlueZ stopped.
+func bluezStopped(body []any) bool {
+	return len(body) == 3 && body[0] == bluez && body[2] == ""
+}
+
+// signals ends the roles when BlueZ stops. That calls D-Bus, which received may not do.
+func (d *Driver) signals(ch chan *dbus.Signal) {
+	for s := range ch {
+		if s.Name == "org.freedesktop.DBus.NameOwnerChanged" && bluezStopped(s.Body) {
+			d.bluezGone()
+		}
+	}
 }
 
 // linked notes a device connecting or disconnecting, once for each change.
 func (d *Driver) linked(path dbus.ObjectPath, on bool) {
+	if !on {
+		d.turns.drain() // what the board did before it went comes first
+	}
 	d.mu.Lock()
 	was := d.connected[path]
 	if on {
@@ -411,7 +444,6 @@ func (d *Driver) bluezGone() {
 	defer d.change.Unlock()
 	d.mu.Lock()
 	active := d.device != nil || d.client != nil
-	d.connected = map[dbus.ObjectPath]bool{}
 	d.mu.Unlock()
 	if active {
 		d.event("failed", map[string]any{"reason": "BlueZ (bluetoothd) stopped."})

@@ -62,7 +62,11 @@ func optDevice(opts map[string]dbus.Variant) string {
 	return address(p)
 }
 
-func (g gattChar) ReadValue(opts map[string]dbus.Variant) ([]byte, *dbus.Error) {
+// requests are the methods of gattChar that BlueZ calls for the board. Each takes its turn.
+var requests = []string{"ReadValue", "WriteValue", "StartNotify", "StopNotify", "Confirm"}
+
+func (g gattChar) ReadValue(m dbus.Message, opts map[string]dbus.Variant) ([]byte, *dbus.Error) {
+	defer g.c.d.turns.begin(&m)()
 	c := g.c
 	if !c.can("read") {
 		return nil, dbus.NewError("org.bluez.Error.NotPermitted", []any{"Read not permitted"})
@@ -83,7 +87,8 @@ func (g gattChar) ReadValue(opts map[string]dbus.Variant) ([]byte, *dbus.Error) 
 	return v, nil
 }
 
-func (g gattChar) WriteValue(v []byte, opts map[string]dbus.Variant) *dbus.Error {
+func (g gattChar) WriteValue(m dbus.Message, v []byte, opts map[string]dbus.Variant) *dbus.Error {
+	defer g.c.d.turns.begin(&m)()
 	c := g.c
 	typ, _ := opts["type"].Value().(string)
 	if !c.can("write", "write-without-response") {
@@ -105,7 +110,8 @@ func (g gattChar) WriteValue(v []byte, opts map[string]dbus.Variant) *dbus.Error
 	return nil
 }
 
-func (g gattChar) StartNotify() *dbus.Error {
+func (g gattChar) StartNotify(m dbus.Message) *dbus.Error {
+	defer g.c.d.turns.begin(&m)()
 	c := g.c
 	if !c.can("notify", "indicate") {
 		return dbus.NewError("org.bluez.Error.NotSupported", []any{"Operation is not supported"})
@@ -117,7 +123,8 @@ func (g gattChar) StartNotify() *dbus.Error {
 	return nil
 }
 
-func (g gattChar) StopNotify() *dbus.Error {
+func (g gattChar) StopNotify(m dbus.Message) *dbus.Error {
+	defer g.c.d.turns.begin(&m)()
 	c := g.c
 	c.mu.Lock()
 	was := c.subscribed
@@ -130,7 +137,8 @@ func (g gattChar) StopNotify() *dbus.Error {
 }
 
 // Confirm is BlueZ telling that the board confirmed an indication.
-func (g gattChar) Confirm() *dbus.Error {
+func (g gattChar) Confirm(m dbus.Message) *dbus.Error {
+	defer g.c.d.turns.begin(&m)()
 	g.c.d.event("confirmed", map[string]any{"characteristic": g.c.uuid, "service": g.c.service})
 	return nil
 }
@@ -344,6 +352,7 @@ func (d *Driver) stopDevice(why string) {
 	_ = call(dev.conn, d.adapterPath(), "org.bluez.LEAdvertisingManager1.UnregisterAdvertisement", advertPath).Err
 	_ = call(dev.conn, d.adapterPath(), "org.bluez.GattManager1.UnregisterApplication", appPath).Err
 	dev.unexport()
+	d.turns.clear()
 	d.event("device_stopped", map[string]any{"why": why})
 }
 
