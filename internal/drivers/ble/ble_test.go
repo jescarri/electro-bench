@@ -247,6 +247,37 @@ func TestWritesKeepTheirOrderUntilTheBoardGoes(t *testing.T) {
 	}
 }
 
+// A request that the D-Bus library refuses never takes its turn. Those behind it still keep their order.
+func TestARefusedRequestHoldsUpNoOrder(t *testing.T) {
+	b := start(t, fakebluez.Options{})
+	j := b.Take()
+	j.Observe("ble.device-start", heartRate, nil)
+	b.bluez.Central(board)
+	want := []string{"advertising <nil>", "connected <nil>"}
+	for i := range 20 {
+		if i%10 == 0 {
+			if err := b.bluez.Malformed("2a39"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := b.bluez.Command(board, "2a39", []byte{byte(i)}); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, fmt.Sprintf("write %02x", i))
+	}
+	var got []string
+	jigtest.Eventually(t, "every write is on the timeline", func() bool {
+		got = nil
+		for _, e := range events(t, j, "ble") {
+			got = append(got, fmt.Sprintf("%s %v", e.Type, e.Data["value_hex"]))
+		}
+		return len(got) >= len(want)
+	})
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("timeline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestTheAgentChangesWhatReadsReturn(t *testing.T) {
 	b := start(t, fakebluez.Options{})
 	j := b.Take()

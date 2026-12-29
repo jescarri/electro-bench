@@ -352,6 +352,7 @@ func (d *Driver) stopDevice(why string) {
 	_ = call(dev.conn, d.adapterPath(), "org.bluez.LEAdvertisingManager1.UnregisterAdvertisement", advertPath).Err
 	_ = call(dev.conn, d.adapterPath(), "org.bluez.GattManager1.UnregisterApplication", appPath).Err
 	dev.unexport()
+	d.turns.clear()
 	d.event("device_stopped", map[string]any{"why": why})
 }
 
