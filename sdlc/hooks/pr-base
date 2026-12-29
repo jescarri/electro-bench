@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""sdlc/hooks/pr-base: a pull request goes to the default branch.
+
+A PR on top of another branch is merged into that branch, and never reaches the default branch when that one was merged first
+(PR #13). Reads a tool-call JSON on stdin; exit 0 allows, exit 2 blocks, and Claude Code then shows stderr to the agent.
+It looks at `gh pr create` and `gh pr edit` only. Without --base, gh takes the default branch.
+"""
+import json
+import pathlib
+import re
+import shlex
+import sys
+
+
+def bases(command):
+    """The --base values of every `gh pr create` or `gh pr edit` in a shell command."""
+    lexer = shlex.shlex(command.replace("\\\n", " ").replace("\n", " ; "), posix=True, punctuation_chars=";&|()")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = list(lexer)
+    except ValueError:  # an unclosed quote, such as an apostrophe in a heredoc
+        words = command.split()
+    found, inside = [], False
+    for i, word in enumerate(words):
+        if words[i:i + 2] == ["gh", "pr"] and words[i + 2:i + 3] in (["create"], ["edit"]):
+            inside = True
+        elif word and set(word) <= set(";&|()"):
+            inside = False
+        elif inside and word in ("--base", "-B"):
+            found += words[i + 1:i + 2]
+        elif inside and (m := re.match(r"(?:--base=|-B=?)(.+)", word)):
+            found.append(m[1])
+    return found
+
+
+def main():
+    config = pathlib.Path(__file__).resolve().parent.parent / "config.yml"
+    m = re.search(r"^default_branch:\s*(\S+)", config.read_text(), re.M)
+    default = m[1] if m else "main"
+    command = json.load(sys.stdin).get("tool_input", {}).get("command", "")
+    wrong = [b for b in bases(command) if b != default]
+    if wrong:
+        print(f"pr-base: the base of a PR is {default}, not {wrong[0]}. When it needs another PR first, say so at the top of its description.",
+              file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()
