@@ -3,6 +3,8 @@
 Most stood only in the descriptions of PRs #7, #10 and #31. On 2026-12-29 each of those was checked again by reading the code of `main` (`0a8861a`).
 None was reproduced. Line numbers are from that day.
 
+**An intent takes some of these entries. Remove only those from this file, and keep the rest.**
+
 ## First
 
 - **The end of a secret can reach the timeline.** When a line is put on the timeline before it has ended (a pause of 1 second, or an operation in between), its
@@ -22,8 +24,6 @@ None was reproduced. Line numbers are from that day.
 
 Bluetooth LE, from the reviews of the retro of `0001-esp32-jig` on 2026-12-29:
 
-- Writes without response that a board sends right after each other can change places, on the timeline and in the value that is kept: godbus starts each request in
-  its own goroutine. `internal/drivers/ble/device.go:86`
 - When `ble.connect` runs out of time, its error does not always say how many attempts it made, and a time-out inside BlueZ's `Connect` is reported as "the services
   were not known in time". `internal/drivers/ble/client.go:427`
 - Not tested: BlueZ stopping during `ble.connect`, and the run ending while BlueZ's `Connect` call blocks. `internal/drivers/ble/connect_test.go`
