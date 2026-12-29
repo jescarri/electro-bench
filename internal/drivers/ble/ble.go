@@ -50,6 +50,7 @@ type Driver struct {
 	change  sync.Mutex // held while a role starts or stops; taken before mu
 	radio   sync.Mutex // held while the driver works out and claims what it uses the radio for; taken before mu
 	scanner sync.Mutex // one scan at a time
+	turns   *turns     // the requests of a board, in order
 	dialing sync.Mutex // held while a connection to D-Bus is made; taken before mu
 
 	mu        sync.Mutex
@@ -68,7 +69,7 @@ func New(opts Options) *Driver {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	return &Driver{opts: opts, connected: map[dbus.ObjectPath]bool{}, starting: map[string]int{}}
+	return &Driver{opts: opts, turns: newTurns(), connected: map[dbus.ObjectPath]bool{}, starting: map[string]int{}}
 }
 
 // Name implements core.Driver.
@@ -337,11 +338,14 @@ func address(path dbus.ObjectPath) string {
 // in the order of arrival, before it passes the message on, so what a board does comes after its connection. It must not call
 // D-Bus, whose replies wait for it, or take a lock that is held during such a call.
 func (d *Driver) received(m *dbus.Message) {
+	iface, _ := m.Headers[dbus.FieldInterface].Value().(string)
+	member, _ := m.Headers[dbus.FieldMember].Value().(string)
+	if m.Type == dbus.TypeMethodCall && iface == iChar && slices.Contains(requests, member) {
+		d.turns.join(m)
+	}
 	if m.Type != dbus.TypeSignal {
 		return
 	}
-	iface, _ := m.Headers[dbus.FieldInterface].Value().(string)
-	member, _ := m.Headers[dbus.FieldMember].Value().(string)
 	from, _ := m.Headers[dbus.FieldPath].Value().(dbus.ObjectPath)
 	switch iface + "." + member {
 	case "org.freedesktop.DBus.NameOwnerChanged":
@@ -403,6 +407,9 @@ func (d *Driver) signals(ch chan *dbus.Signal) {
 
 // linked notes a device connecting or disconnecting, once for each change.
 func (d *Driver) linked(path dbus.ObjectPath, on bool) {
+	if !on {
+		d.turns.drain() // what the board did before it went comes first
+	}
 	d.mu.Lock()
 	was := d.connected[path]
 	if on {

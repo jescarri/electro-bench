@@ -607,6 +607,19 @@ func (b *BlueZ) Write(address, uuid string, value []byte, withResponse bool) err
 	return b.call(address, uuid, "WriteValue", value, map[string]dbus.Variant{"type": dbus.MakeVariant(typ), "offset": dbus.MakeVariant(uint16(0))}).Err
 }
 
+// Command is the board writing without response, and not waiting until the jig has handled it.
+func (b *BlueZ) Command(address, uuid string, value []byte) error {
+	sender, path, err := b.charPath(uuid)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	conn := b.conn
+	b.mu.Unlock()
+	return conn.Object(sender, path).Go(iChar+".WriteValue", dbus.FlagNoReplyExpected, nil, value, map[string]dbus.Variant{
+		"type": dbus.MakeVariant("command"), "offset": dbus.MakeVariant(uint16(0)), "device": dbus.MakeVariant(DevicePath(address))}).Err
+}
+
 // Subscribe is the board subscribing to a characteristic of the jig, or unsubscribing.
 func (b *BlueZ) Subscribe(uuid string, on bool) error {
 	if on {

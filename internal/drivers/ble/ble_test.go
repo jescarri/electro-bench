@@ -164,15 +164,12 @@ func TestWhatTheBoardDoesIsOnTheTimeline(t *testing.T) {
 	}
 }
 
-// A board may write or subscribe in the same moment as it connects. The timeline then still shows the connection first, also on a
-// busy machine: the other goroutines here keep every processor busy, which makes the wrong order likely when nothing prevents it.
-func TestAConnectionComesBeforeWhatTheBoardDoes(t *testing.T) {
-	b := start(t, fakebluez.Options{})
-	j := b.Take()
-	j.Observe("ble.device-start", heartRate, nil)
+// keepBusy keeps every processor busy until the test ends, so that goroutines that race come out in the wrong order more often.
+func keepBusy(t *testing.T) {
+	t.Helper()
 	busy, stop := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	defer func() { stop(); wg.Wait() }()
+	t.Cleanup(func() { stop(); wg.Wait() })
 	for range 4 * runtime.GOMAXPROCS(0) {
 		wg.Go(func() {
 			for busy.Err() == nil {
@@ -180,6 +177,14 @@ func TestAConnectionComesBeforeWhatTheBoardDoes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A board may write or subscribe in the same moment as it connects. The timeline then still shows the connection first.
+func TestAConnectionComesBeforeWhatTheBoardDoes(t *testing.T) {
+	b := start(t, fakebluez.Options{})
+	j := b.Take()
+	j.Observe("ble.device-start", heartRate, nil)
+	keepBusy(t)
 	want := []string{"advertising <nil>"}
 	for i := range 50 {
 		addr := fmt.Sprintf("24:0A:C4:00:01:%02X", i)
@@ -201,6 +206,42 @@ func TestAConnectionComesBeforeWhatTheBoardDoes(t *testing.T) {
 	for _, e := range events(t, j, "ble") {
 		got = append(got, fmt.Sprintf("%s %v", e.Type, e.Data["device"]))
 	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("timeline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A board may send its last writes without waiting and drop the link at once. They keep their order, and come before the disconnection.
+func TestWritesKeepTheirOrderUntilTheBoardGoes(t *testing.T) {
+	b := start(t, fakebluez.Options{})
+	j := b.Take()
+	j.Observe("ble.device-start", heartRate, nil)
+	keepBusy(t)
+	want := []string{"advertising <nil>"}
+	for range 30 {
+		b.bluez.Central(board)
+		want = append(want, "connected <nil>")
+		for i := range 5 {
+			if err := b.bluez.Command(board, "2a39", []byte{byte(i)}); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, fmt.Sprintf("write %02x", i))
+		}
+		b.bluez.Gone(board)
+		want = append(want, "disconnected <nil>")
+	}
+	var got []string
+	jigtest.Eventually(t, "every disconnection is on the timeline", func() bool {
+		got = nil
+		gone := 0
+		for _, e := range events(t, j, "ble") {
+			got = append(got, fmt.Sprintf("%s %v", e.Type, e.Data["value_hex"]))
+			if e.Type == "disconnected" {
+				gone++
+			}
+		}
+		return gone == 30
+	})
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("timeline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
