@@ -245,3 +245,4 @@ Agreed with jescarri on 2026-12-29:
 - A3: `test/scripts/run.py` is added: it runs the script tests four at a time, because the install test alone takes 20 s.
 - A5: an install that is repeated within 90 seconds of a failed one confirms the network change that is still counting down. Without that, the Pi would undo it after a
   successful install.
+- B2, B3: a chunk of serial output takes its run along when it arrives, instead of a look-up by time later. The result is the same, and it does not depend on the clock.

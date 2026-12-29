@@ -27,12 +27,12 @@ starting the next one. After a `/clear`, continue on the same branch with the fi
 
 **B. Runs, hold and service**
 
-- [ ] Stopping the service during a flash that outlasts the safe state's limit does not panic or open the port again (R24).
-- [ ] Serial output from before a run is on neither its timeline nor its serial log, also when the line had not ended (R26).
-- [ ] A run's timeline file is closed after the run and its last reader, and that reader still gets the end of the run (R25).
-- [ ] `hold.take` from a client that is gone starts no run. When it goes during the safe state, the run ends with the reason `client_gone` (R22).
-- [ ] While a released or expired run ends, `hold.status` says `ending` and gives no `expires_at` (R23).
-- [ ] With an unreadable token file, a request with a token gets 503 from the API and the web proxy, without the file's name. Without a token, nothing changes (R27).
+- [x] Stopping the service during a flash that outlasts the safe state's limit does not panic or open the port again (R24).
+- [x] Serial output from before a run is on neither its timeline nor its serial log, also when the line had not ended (R26).
+- [x] A run's timeline file is closed after the run and its last reader, and that reader still gets the end of the run (R25).
+- [x] `hold.take` from a client that is gone starts no run. When it goes during the safe state, the run ends with the reason `client_gone` (R22).
+- [x] While a released or expired run ends, `hold.status` says `ending` and gives no `expires_at` (R23).
+- [x] With an unreadable token file, a request with a token gets 503 from the API and the web proxy, without the file's name. Without a token, nothing changes (R27).
 
 **C. Secrets**
 

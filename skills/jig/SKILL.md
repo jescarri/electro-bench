@@ -35,7 +35,7 @@ One client holds the jig at a time. Anything that changes something needs the ho
 
 - Taking and releasing both put the jig in its **safe state**: WiFi, broker and Bluetooth off, GPIO lines idle. The board keeps running its firmware.
 - The hold expires after 10 minutes without an operation from you. Any operation renews it.
-- `jig hold status` says who holds it and until when. A refusal (exit 4, code `held`) names the holder: wait for release or expiry.
+- `jig hold status` says who holds it and until when. A refusal (exit 4, code `held`) names the holder: wait for release or expiry. While a run ends, it says `ending`: try again in a moment.
   Nobody can take the jig from its holder; only the person at the bench can, by restarting the service.
 - Two agents on one machine each need their own `JIG_STATE=/some/file`, or they share one run ID.
 
