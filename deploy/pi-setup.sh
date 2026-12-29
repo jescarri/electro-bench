@@ -3,6 +3,8 @@
 # Every step checks first and changes only what is not in place yet; each change prints one "changed:" line.
 # Prints "rollback-armed" when the network configuration changed and install.sh must confirm it.
 set -euo pipefail
+# Empty, except in test/scripts/install_test.py: the folder that stands for the Pi's root. sudo does not pass it on.
+root=${JIG_ROOT:-}
 src=${1:?use: pi-setup.sh <folder>}
 changes=0
 changed() { echo "changed: $*"; changes=$((changes + 1)); }
@@ -15,14 +17,14 @@ for p in hostapd mosquitto dnsmasq-base wpasupplicant iw rfkill nftables iproute
 done
 if ((${#missing[@]})); then
   placed=no
-  if [[ ! -e /usr/sbin/policy-rc.d ]]; then
-    printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-    chmod 755 /usr/sbin/policy-rc.d
+  if [[ ! -e "$root/usr/sbin/policy-rc.d" ]]; then
+    printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"
+    chmod 755 "$root/usr/sbin/policy-rc.d"
     placed=yes
   fi
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends "${missing[@]}" >/dev/null
-  [[ $placed == no ]] || rm -f /usr/sbin/policy-rc.d
+  [[ $placed == no ]] || rm -f "$root/usr/sbin/policy-rc.d"
   changed "installed ${missing[*]}"
 fi
 
@@ -36,15 +38,15 @@ for s in mosquitto hostapd dnsmasq; do
 done
 
 # 3. The pinned esptool.
-install -d -m 755 /opt/jig
-if [[ ! -x /opt/jig/esptool-5.7.0/esptool ]]; then
-  bash "$src/fetch-esptool.sh" /opt/jig >/dev/null
+install -d -m 755 "$root/opt/jig"
+if [[ ! -x "$root/opt/jig/esptool-5.7.0/esptool" ]]; then
+  bash "$src/fetch-esptool.sh" "$root/opt/jig" >/dev/null
   changed "installed esptool 5.7.0"
 fi
 for f in fetch-esptool.sh net-rollback.sh; do
-  if ! cmp -s "$src/$f" "/opt/jig/$f"; then
-    install -m 755 "$src/$f" "/opt/jig/$f"
-    changed "installed /opt/jig/$f"
+  if ! cmp -s "$src/$f" "$root/opt/jig/$f"; then
+    install -m 755 "$src/$f" "$root/opt/jig/$f"
+    changed "installed $root/opt/jig/$f"
   fi
 done
 
@@ -62,7 +64,7 @@ for r in wlan bluetooth; do
 done
 
 # 5. WiFi country CA, now and on every boot.
-country=/etc/modprobe.d/jig-wifi-country.conf
+country="$root/etc/modprobe.d/jig-wifi-country.conf"
 want='options cfg80211 ieee80211_regdom=CA'
 if [[ $(cat "$country" 2>/dev/null) != "$want" ]]; then
   echo "$want" >"$country"
@@ -74,29 +76,29 @@ if ! iw reg get | grep -q '^country CA'; then
 fi
 
 # 6. The bench config, only when there is none.
-install -d -m 755 /etc/jig
-if [[ ! -e /etc/jig/bench.yaml ]]; then
-  install -m 644 "$src/bench.example.yaml" /etc/jig/bench.yaml
-  changed "installed /etc/jig/bench.yaml from the example"
+install -d -m 755 "$root/etc/jig"
+if [[ ! -e "$root/etc/jig/bench.yaml" ]]; then
+  install -m 644 "$src/bench.example.yaml" "$root/etc/jig/bench.yaml"
+  changed "installed $root/etc/jig/bench.yaml from the example"
 fi
 
 # 7. The service, started on boot. A unit left in /run by an older deploy would hide this one.
 restart=no
-if ! cmp -s "$src/jigd" /opt/jig/jigd; then
-  install -m 755 "$src/jigd" /opt/jig/jigd.new
-  mv /opt/jig/jigd.new /opt/jig/jigd
+if ! cmp -s "$src/jigd" "$root/opt/jig/jigd"; then
+  install -m 755 "$src/jigd" "$root/opt/jig/jigd.new"
+  mv "$root/opt/jig/jigd.new" "$root/opt/jig/jigd"
   restart=yes
-  changed "installed /opt/jig/jigd"
+  changed "installed $root/opt/jig/jigd"
 fi
-if [[ -e /run/systemd/system/jigd.service ]]; then
-  rm -f /run/systemd/system/jigd.service
+if [[ -e "$root/run/systemd/system/jigd.service" ]]; then
+  rm -f "$root/run/systemd/system/jigd.service"
   restart=yes
-  changed "removed /run/systemd/system/jigd.service"
+  changed "removed $root/run/systemd/system/jigd.service"
 fi
-if ! cmp -s "$src/jigd.service" /etc/systemd/system/jigd.service; then
-  install -m 644 "$src/jigd.service" /etc/systemd/system/jigd.service
+if ! cmp -s "$src/jigd.service" "$root/etc/systemd/system/jigd.service"; then
+  install -m 644 "$src/jigd.service" "$root/etc/systemd/system/jigd.service"
   restart=yes
-  changed "installed /etc/systemd/system/jigd.service"
+  changed "installed $root/etc/systemd/system/jigd.service"
 fi
 [[ $restart == no ]] || systemctl daemon-reload
 if [[ $(systemctl is-enabled jigd.service 2>/dev/null) != enabled ]]; then
@@ -106,10 +108,10 @@ fi
 
 # 8. NetworkManager leaves wlan0 to the jig; eth0 stays as it is. The rollback is armed first, in case this cuts
 # off SSH.
-nm=/etc/NetworkManager/conf.d/90-jig.conf
+nm="$root/etc/NetworkManager/conf.d/90-jig.conf"
 nm_want=$'# The jig runs WiFi on wlan0 itself (electro-bench, deploy/pi-setup.sh).\n[keyfile]\nunmanaged-devices=interface-name:wlan0'
 if [[ $(cat "$nm" 2>/dev/null) != "$nm_want" ]]; then
-  /opt/jig/net-rollback.sh arm
+  "$root/opt/jig/net-rollback.sh" arm
   printf '%s\n' "$nm_want" >"$nm"
   nmcli general reload conf
   nmcli device set wlan0 managed no
@@ -132,8 +134,8 @@ if ! ss -ltnH 'sport = :8080' | grep -q .; then
 fi
 
 # 9. The first token, only when there is none. It is shown once.
-if [[ -z $(/opt/jig/jigd token list) ]]; then
-  token=$(/opt/jig/jigd token create first)
+if [[ -z $("$root/opt/jig/jigd" token list) ]]; then
+  token=$("$root/opt/jig/jigd" token create first)
   changed "created the token \"first\""
   echo "token: $token"
   echo "on your machine: echo <token> | jig login http://$(hostname -I | cut -d' ' -f1):8080"
