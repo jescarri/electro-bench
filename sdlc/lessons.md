@@ -15,7 +15,8 @@ Changed:
   ordering faults: the code review found them, the tests did not.
 - **#13 was merged into a branch that had been merged already**, and had to be done again as #14. The hook `sdlc/hooks/pr-base` blocks another base than `main`.
 - **The eval `jig-flash-unseen` had not run since 2026-12-21**, although the skill had changed, and its check looked at the wrong place in the serial log. Fixed, and
-  `sdlc/evals/README.md` now names the skill and its guides as reasons to run it.
+  `sdlc/evals/README.md` now names the skill and its guides as reasons to run it. It passed on 2026-12-29 (`20261229T213816-7557cf06`). The agent found that
+  neither the skill nor the upload guide said that an upload needs the hold; now they do.
 - **Ticket 18 was added to an open branch and got a code review only.** `AGENTS.md` line. Its missing reviews were done now: security found nothing. Conformance found that
   its 100 connects had run on an earlier version; on the board, 91 of 91 now passed before the time was up. The verifier found one criterion that is not met: ending the run while a link
   is up takes 2 to 3 s, not under 1 s. It is in the inbox.
