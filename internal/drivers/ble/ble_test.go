@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jescarri/electro-bench/internal/cli"
@@ -159,6 +161,47 @@ func TestWhatTheBoardDoesIsOnTheTimeline(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("timeline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A board may write in the same moment as it connects. The timeline then still shows the connection first, also on a busy machine:
+// the other goroutines here keep every processor busy, which makes the wrong order likely when nothing prevents it.
+func TestAConnectionComesBeforeItsFirstWrite(t *testing.T) {
+	b := start(t, fakebluez.Options{})
+	j := b.Take()
+	j.Observe("ble.device-start", heartRate, nil)
+	busy, stop := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer func() { stop(); wg.Wait() }()
+	for range 4 * runtime.GOMAXPROCS(0) {
+		wg.Go(func() {
+			for busy.Err() == nil {
+				runtime.Gosched()
+			}
+		})
+	}
+	const boards = 50
+	for i := range boards {
+		addr := fmt.Sprintf("24:0A:C4:00:01:%02X", i)
+		b.bluez.Central(addr)
+		if err := b.bluez.Write(addr, "2a39", []byte{1}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	connected, writes := map[any]bool{}, 0
+	for _, e := range events(t, j, "ble") {
+		switch e.Type {
+		case "connected":
+			connected[e.Data["device"]] = true
+		case "write":
+			writes++
+			if !connected[e.Data["device"]] {
+				t.Errorf("the write of %v is on the timeline before its connection", e.Data["device"])
+			}
+		}
+	}
+	if writes != boards {
+		t.Errorf("%d writes on the timeline, want %d", writes, boards)
 	}
 }
 
