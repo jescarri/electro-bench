@@ -223,8 +223,9 @@ class Install(unittest.TestCase):
         self.assertNotIn("confirm", self.log())
 
     def test_an_install_during_the_countdown_keeps_the_change(self):
-        self.state("ports-after-restart", "\n8080 8081\n8080 8081\n")
+        self.state("reload-fails")
         self.fails("undoes its network change")
+        (self.s / "reload-fails").unlink()
         self.installs()  # again at once, before the 90 seconds are over
         self.assertIn("network configuration confirmed", self.out)
         self.assertFalse((self.s / "active-jig-net-rollback.timer").exists())
