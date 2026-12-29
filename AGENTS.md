@@ -57,6 +57,8 @@ This repo follows the AI-native SDLC in `sdlc/PROCESS.md`: one artifact and one 
 - A check you write yourself can pass a wrong design. Take each limit word for word from the spec and each model value from the
   datasheet, and run the check on a deliberate mistake, including a short between two nets, before reporting a pass.
 - `gh pr edit` fails here with a "Projects (classic)" error and changes nothing. Use `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -F body=@<file>`.
+- A ticket added to a branch that is already open gets its own verifier and all three review axes before the PR, like any other ticket. Ticket 18 of `0001-esp32-jig`
+  was merged with a code review only.
 - After a change on the bench, a scope reading can be `null` or still the old one. Wait for a new trace, and never judge from such a reading.
 
 <!-- /sdlc-retro adds a line here when an agent makes the same mistake twice. Keep this file under a page. -->
