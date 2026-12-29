@@ -16,14 +16,14 @@ starting the next one. After a `/clear`, continue on the same branch with the fi
 
 **A. Scripts**
 
-- [ ] After an install that failed in `apt`, no `policy-rc.d` of the jig's is left. One left by an earlier failure is removed, and anyone else's stays (R28).
-- [ ] A failed install shows every step it had done, and that the Pi will undo its network change when that was started (R29).
-- [ ] The install fails and names the program when another one holds 8080, 8081, 1883 or 18830. It succeeds only when `jigd` itself listens on 8080 and 8081. The jig's own
+- [x] After an install that failed in `apt`, no `policy-rc.d` of the jig's is left. One left by an earlier failure is removed, and anyone else's stays (R28).
+- [x] A failed install shows every step it had done, and that the Pi will undo its network change when that was started (R29).
+- [x] The install fails and names the program when another one holds 8080, 8081, 1883 or 18830. It succeeds only when `jigd` itself listens on 8080 and 8081. The jig's own
       broker does not make it fail (R30).
-- [ ] `docs/installed-software.md` lists every package that the install adds, and a check compares the two (R31).
-- [ ] `make check-browser` uses `JIG_TOKEN` when it is set, and the saved login otherwise (R32).
-- [ ] `sdlc/bin/status` is right for a local branch that is behind, ahead, diverged, only local or only on GitHub (R33).
-- [ ] `make local-mosquitto` works when some or all of its libraries are installed (R34).
+- [x] `docs/installed-software.md` lists every package that the install adds, and a check compares the two (R31).
+- [x] `make check-browser` uses `JIG_TOKEN` when it is set, and the saved login otherwise (R32).
+- [x] `sdlc/bin/status` is right for a local branch that is behind, ahead, diverged, only local or only on GitHub (R33).
+- [x] `make local-mosquitto` works when some or all of its libraries are installed (R34).
 
 **B. Runs, hold and service**
 

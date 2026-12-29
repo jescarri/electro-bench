@@ -241,3 +241,7 @@ Agreed with jescarri on 2026-12-29:
 ## Deviations
 
 <!-- Filled during build: when implementation departs from this plan, record it here in the same commit. -->
+
+- A3: `test/scripts/run.py` is added: it runs the script tests four at a time, because the install test alone takes 20 s.
+- A5: an install that is repeated within 90 seconds of a failed one confirms the network change that is still counting down. Without that, the Pi would undo it after a
+  successful install.

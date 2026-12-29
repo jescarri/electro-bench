@@ -15,10 +15,21 @@ cd "$(dirname "$0")/.."
 dir=$(ssh "$pi" mktemp -d)
 scp -q bin/arm64/jigd deploy/pi-setup.sh deploy/net-rollback.sh deploy/fetch-esptool.sh deploy/bench.example.yaml \
   deploy/jigd.service "$pi:$dir/"
+status=0
 # shellcheck disable=SC2029 # the folder is meant to expand here
-out=$(ssh "$pi" "sudo bash $dir/pi-setup.sh $dir; status=\$?; sudo rm -rf $dir; exit \$status")
+out=$(ssh "$pi" "sudo bash $dir/pi-setup.sh $dir; status=\$?; sudo rm -rf $dir; exit \$status") || status=$?
 printf '%s\n' "$out" | grep -v '^rollback-armed$' || true
 
+if ((status)); then
+  if grep -qx 'rollback-armed' <<<"$out"; then
+    echo "install: failed; the Pi undoes its network change within 90 seconds" >&2
+  elif ((status == 255)); then # ssh itself failed, so the last lines may be missing
+    echo "install: the connection to the Pi broke; the Pi may undo its network change within 90 seconds" >&2
+  else
+    echo "install: failed" >&2
+  fi
+  exit "$status"
+fi
 if grep -qx 'rollback-armed' <<<"$out"; then
   if [[ ${JIG_INSTALL_CONFIRM:-yes} == no ]]; then
     echo "install: not confirmed; the Pi restores its network configuration within 90 seconds"

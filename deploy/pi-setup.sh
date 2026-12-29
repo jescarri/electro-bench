@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The part of install.sh that runs on the Pi as root: pi-setup.sh <folder with the copied files>
 # Every step checks first and changes only what is not in place yet; each change prints one "changed:" line.
-# Prints "rollback-armed" when the network configuration changed and install.sh must confirm it.
+# Prints "rollback-armed" when the network configuration is about to change; install.sh must then confirm it.
 set -euo pipefail
 # Empty, except in test/scripts/install_test.py: the folder that stands for the Pi's root. sudo does not pass it on.
 root=${JIG_ROOT:-}
@@ -11,20 +11,25 @@ changed() { echo "changed: $*"; changes=$((changes + 1)); }
 export DEBIAN_FRONTEND=noninteractive
 
 # 1. Packages from Debian. Their own services must not start, so policy-rc.d blocks them during the install.
+policy="$root/usr/sbin/policy-rc.d"
+policy_text=$'#!/bin/sh\nexit 101'
+drop_policy() { # only the file that this script writes, never someone else's
+  if cmp -s "$policy" <(printf '%s\n' "$policy_text"); then rm -f "$policy"; fi
+}
+drop_policy # left by an install that failed
 missing=()
 for p in hostapd mosquitto dnsmasq-base wpasupplicant iw rfkill nftables iproute2; do
   [[ $(dpkg-query -W -f '${db:Status-Status}' "$p" 2>/dev/null) == installed ]] || missing+=("$p")
 done
 if ((${#missing[@]})); then
-  placed=no
-  if [[ ! -e "$root/usr/sbin/policy-rc.d" ]]; then
-    printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"
-    chmod 755 "$root/usr/sbin/policy-rc.d"
-    placed=yes
+  if [[ ! -e $policy ]]; then
+    trap drop_policy EXIT
+    printf '%s\n' "$policy_text" >"$policy"
+    chmod 755 "$policy"
   fi
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends "${missing[@]}" >/dev/null
-  [[ $placed == no ]] || rm -f "$root/usr/sbin/policy-rc.d"
+  drop_policy
   changed "installed ${missing[*]}"
 fi
 
@@ -36,6 +41,33 @@ for s in mosquitto hostapd dnsmasq; do
     changed "masked $s.service"
   fi
 done
+
+# The ports of jigd and its broker must be free, or held by the jig itself: jigd and the mosquitto that it starts are
+# both in jigd.service.
+holders() { # holders PORT: a line "program unit" for each program that listens on it, at any address
+  local state address rest pid
+  ss -ltnpH | while read -r state _ _ address _ rest; do
+    [[ $state == LISTEN && ${address##*:} == "$1" ]] || continue
+    if [[ $rest != *pid=* ]]; then echo "unknown -"; continue; fi
+    while [[ $rest =~ \(\"([^\"]*)\",pid=([0-9]+) ]]; do
+      pid=${BASH_REMATCH[2]}
+      echo "${BASH_REMATCH[1]// /_} $(ps -o unit= -p "$pid" || echo -)"
+      rest=${rest#*"pid=$pid"}
+    done
+  done
+}
+ports_free() {
+  local port program unit free=0
+  for port in 8080 8081 1883 18830; do
+    while read -r program unit; do
+      [[ $unit == jigd.service ]] && continue
+      echo "install: $program ($unit) already listens on port $port, which the jig needs; stop it and install again" >&2
+      free=1
+    done < <(holders "$port" | sort -u)
+  done
+  return $free
+}
+ports_free || exit 1
 
 # 3. The pinned esptool.
 install -d -m 755 "$root/opt/jig"
@@ -112,10 +144,13 @@ nm="$root/etc/NetworkManager/conf.d/90-jig.conf"
 nm_want=$'# The jig runs WiFi on wlan0 itself (electro-bench, deploy/pi-setup.sh).\n[keyfile]\nunmanaged-devices=interface-name:wlan0'
 if [[ $(cat "$nm" 2>/dev/null) != "$nm_want" ]]; then
   "$root/opt/jig/net-rollback.sh" arm
+  echo rollback-armed # at once: install.sh must know it also when the rest fails
   printf '%s\n' "$nm_want" >"$nm"
   nmcli general reload conf
   nmcli device set wlan0 managed no
   changed "wlan0 left alone by NetworkManager ($nm)"
+elif systemctl is-active --quiet jig-net-rollback.timer; then
+  # An install that failed less than 90 seconds ago made the change, and it would still be undone.
   echo rollback-armed
 fi
 
@@ -123,15 +158,28 @@ if [[ $restart == yes ]] || ! systemctl is-active --quiet jigd.service; then
   systemctl restart jigd.service
   changed "started jigd"
 fi
-for _ in $(seq 40); do
-  if ss -ltnH 'sport = :8080' | grep -q .; then break; fi
-  sleep 0.5
-done
-if ! ss -ltnH 'sport = :8080' | grep -q .; then
-  journalctl -u jigd -n 20 --no-pager >&2
-  echo "install: jigd does not listen on port 8080" >&2
-  exit 1
+jigd_on() { [[ $'\n'$(holders "$1")$'\n' == *$'\njigd jigd.service\n'* ]]; }
+wait_for_jigd() { # wait_for_jigd TRIES: until jigd itself has both ports
+  local _
+  for _ in $(seq "$1"); do
+    if jigd_on 8080 && jigd_on 8081; then return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+# jigd tries 8081 only when it starts, so one that has only 8080 is restarted, once.
+if ! wait_for_jigd 40 && jigd_on 8080; then
+  systemctl restart jigd.service
+  changed "restarted jigd, which did not listen on port 8081"
+  wait_for_jigd 40 || true
 fi
+for port in 8080 8081; do
+  jigd_on "$port" && continue
+  journalctl -u jigd -n 20 --no-pager >&2
+  ports_free || true
+  echo "install: jigd does not listen on port $port" >&2
+  exit 1
+done
 
 # 9. The first token, only when there is none. It is shown once.
 if [[ -z $("$root/opt/jig/jigd" token list) ]]; then

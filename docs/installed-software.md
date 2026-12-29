@@ -51,7 +51,13 @@ Remove column from the bottom row up.
 | --- | --- | --- | --- | --- | --- |
 | hostapd | 2:2.10-24+rpt3+deb13u2 | Debian | The jig runs it as the access point (ticket 07) | the package; `hostapd.service` masked | `apt-get purge hostapd`, `systemctl unmask hostapd` |
 | mosquitto | 2.0.21-1 | Debian | The jig runs it as the MQTT broker (ticket 10) | the package, with libmosquitto1, libwebsockets19t64, libcjson1 and libdlt2 as dependencies; user `mosquitto`; `mosquitto.service` masked, so it never ran | `apt-get purge mosquitto`, `apt-get autoremove`, `systemctl unmask mosquitto` |
-| dnsmasq | | | The jig runs `dnsmasq-base` (already installed) for DHCP and DNS | `dnsmasq.service` masked (`/etc/systemd/system/dnsmasq.service` links to `/dev/null`), so a later `dnsmasq` package cannot start its own | `systemctl unmask dnsmasq` |
+| wpasupplicant | 2:2.10-24+rpt3+deb13u2 | Raspberry Pi OS; installed only when missing | The jig joins the board's access point with it | nothing on this Pi: it was there already | keep it: the OS uses it |
+| nftables | 1.1.3-1 | as wpasupplicant | The access point's internet access and its firewall | as wpasupplicant | keep it |
+| iproute2 | 6.15.0-1 | as wpasupplicant | `ip` for `wlan0`'s address, and `ss`, with which the install checks the ports | as wpasupplicant | keep it |
+| iw | 6.9-1+b1 | as wpasupplicant | WiFi scans and the WiFi country | as wpasupplicant | keep it |
+| rfkill | 2.41.5-0+deb13u1 | as wpasupplicant | Unblocks the radios | as wpasupplicant | keep it |
+| dnsmasq-base | 2.91-1+deb13u2 | as wpasupplicant | DHCP and DNS for the access point | as wpasupplicant | keep it: NetworkManager uses it |
+| dnsmasq | | | Only blocked: the jig runs `dnsmasq-base` itself | `dnsmasq.service` masked (`/etc/systemd/system/dnsmasq.service` links to `/dev/null`), so a later `dnsmasq` package cannot start its own | `systemctl unmask dnsmasq` |
 | Radios | | | WiFi and Bluetooth for the drivers | both unblocked with `rfkill`; NetworkManager's saved WiFi state set to on (`nmcli radio wifi on`), because it blocks WiFi at boot otherwise | `nmcli radio wifi off`, `rfkill block bluetooth` |
 | WiFi country | CA | | Channels and power allowed in Canada | `/etc/modprobe.d/jig-wifi-country.conf` (`options cfg80211 ieee80211_regdom=CA`), and `iw reg set CA` until the next boot | delete the file and reboot |
 | NetworkManager | | | The jig runs WiFi on `wlan0` itself; `eth0` stays with NetworkManager | `/etc/NetworkManager/conf.d/90-jig.conf` (`unmanaged-devices=interface-name:wlan0`) | delete it, `nmcli general reload conf`, `nmcli device set wlan0 managed yes` |
