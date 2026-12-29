@@ -154,7 +154,9 @@ def main():
     errors = record.errors()
     # More than one means that the link dropped and the board connected again by itself.
     links = len(record.all("ble", "connected", role="device"))
-    print(json.dumps({"run": record.run.get("run"), "shown": shown, "missing": missing, "errors": errors, "skipped": skipped, "ble_links_of_the_board": links}, indent=1))
+    # Links of the jig to the board that dropped while ble.connect was setting them up. It tried again, within its time limit.
+    dropped = len(record.all("ble", "link_dropped"))
+    print(json.dumps({"run": record.run.get("run"), "shown": shown, "missing": missing, "errors": errors, "skipped": skipped, "ble_links_of_the_board": links, "ble_links_dropped_connecting": dropped}, indent=1))
     return 1 if missing or errors else 0
 
 

@@ -1,6 +1,6 @@
 # 17: Full runs on the bare WROOM-32E
 
-Status: todo
+Status: done
 Blocked by: 16
 Type: feature
 
@@ -12,11 +12,11 @@ The same full run passes on the second board. The reset behaviour should match t
 
 ## Acceptance criteria
 
-- [ ] Swapping the boards needs no edit once both are in the bench config (N9).
-- [ ] 20 resets each show the first boot line, and opening the port 50 times causes no reset (R7, N1).
-- [ ] 10 consecutive full runs pass, and their records are kept.
-- [ ] The 10-minute serial test passes (N3).
-- [ ] No Go code changed for this board, or `plan.md` says why under Deviations.
+- [x] Swapping the boards needs no edit once both are in the bench config (N9).
+- [x] 20 resets each show the first boot line, and opening the port 50 times causes no reset (R7, N1).
+- [x] 10 consecutive full runs pass, and their records are kept. (Before ticket 18's fix, and again with it. See Deviations in `plan.md`.)
+- [x] The 10-minute serial test passes (N3).
+- [x] No Go code changed for this board, or `plan.md` says why under Deviations.
 
 ## Proof
 

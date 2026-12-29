@@ -16,6 +16,8 @@ boards:
   - id: compute-board
     chip: esp32
     usb: {vendor: "0403", product: "6001"}
+    # The same three wires as d1-mini-esp32 below, moved to this board, with the same gpio lines. More than one board may list
+    # them: the jig drives the lines of the connected board only.
 
   - id: d1-mini-esp32
     chip: esp32

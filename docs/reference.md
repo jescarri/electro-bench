@@ -73,13 +73,14 @@ Input:
 | Field | Type | | Description |
 | --- | --- | --- | --- |
 | `address` | string | required | the board's Bluetooth address, as ble.scan reports it |
-| `timeout_ms` | integer |  | to find the board and connect, up to 60000; default 15000 |
+| `timeout_ms` | integer |  | to find the board and connect, up to 60000; default 15000. A link that drops meanwhile is tried again |
 
 Observed:
 
 | Field | Type | | Description |
 | --- | --- | --- | --- |
 | `address` | string |  |  |
+| `attempts` | integer |  | links it took; each that dropped before is on the timeline as link_dropped |
 | `services` | list |  |  |
 | `services[].characteristics` | list |  |  |
 | `services[].characteristics[].flags` | list of string |  | what the board allows, such as read, write, write-without-response, notify, indicate |

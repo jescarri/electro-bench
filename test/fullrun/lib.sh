@@ -56,24 +56,6 @@ op() {
 	printf '%s' "$answer"
 }
 
-# retried <command...>: as op, but a retryable jig error is tried once more after 2 s, as the skill tells agents to do. The retry
-# goes into the summary, so that a flaky part stays visible. Only for operations that changed nothing when they failed.
-retries=$(mktemp)
-retried() {
-	local answer status=0
-	answer=$("$jig" "$@" 2>&1) || status=$?
-	if ((status == 0)); then
-		printf '%s' "$answer"
-		return
-	fi
-	if ((status == 1)) && [[ $(field error.retryable <<<"$answer" 2>/dev/null) == true ]]; then
-		echo "retried at $step: jig $1 $2: $(field error.code <<<"$answer"): $(field error.reason <<<"$answer")" >>"$retries"
-		say "retrying jig $1 $2 after $(field error.code <<<"$answer")" >&2
-		sleep 2
-	fi
-	op "$@"
-}
-
 # refused <code> <command...>: the jig must refuse the command (exit 4) with that code; anything else ends the run as a jig error.
 refused() {
 	local want=$1 answer status=0

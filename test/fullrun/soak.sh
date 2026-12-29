@@ -55,8 +55,6 @@ finish() {
 	{
 		echo "soak run $run on $board, $seconds s at 921600 baud, paced at $pace%, with $radio${gpio:+ and GPIO}: $(verdict "$status")"
 		for n in "${notes[@]}"; do echo "$n"; done
-		cat "$retries"
-		rm -f "$retries"
 	} >"$out/summary.txt"
 	say "record and summary in $out"
 	exit "$status"
@@ -87,7 +85,8 @@ if [[ $radio == ble ]]; then
 	[[ $chip != esp8266 ]] || { say "soak: $chip has no Bluetooth" >&2; exit 64; }
 	begin bluetooth
 	serving=$(ask 'ble-serve a' 'ble serving a as ([0-9a-f:]{17})' 10000)
-	retried ble connect --address "$(field observed.groups.0 <<<"$serving")" --timeout-ms 20000 >/dev/null
+	attempts=$(get observed.attempts ble connect --address "$(field observed.groups.0 <<<"$serving")" --timeout-ms 20000)
+	((attempts == 1)) || note "ble: the jig connected at attempt $attempts; the links before it dropped"
 	op ble subscribe --characteristic e1ec7b00-0000-4000-8000-000000000004 >/dev/null
 else
 	begin wifi-and-mqtt
