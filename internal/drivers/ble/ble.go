@@ -340,18 +340,13 @@ func address(path dbus.ObjectPath) string {
 func (d *Driver) received(m *dbus.Message) {
 	iface, _ := m.Headers[dbus.FieldInterface].Value().(string)
 	member, _ := m.Headers[dbus.FieldMember].Value().(string)
-	from, _ := m.Headers[dbus.FieldPath].Value().(dbus.ObjectPath)
 	if m.Type == dbus.TypeMethodCall && iface == iChar && slices.Contains(requests, member) {
-		d.mu.Lock()
-		dev := d.device
-		d.mu.Unlock()
-		if dev != nil && slices.Contains(dev.paths, from) {
-			d.turns.join(m)
-		}
+		d.turns.join(m)
 	}
 	if m.Type != dbus.TypeSignal {
 		return
 	}
+	from, _ := m.Headers[dbus.FieldPath].Value().(dbus.ObjectPath)
 	switch iface + "." + member {
 	case "org.freedesktop.DBus.NameOwnerChanged":
 		if bluezStopped(m.Body) {

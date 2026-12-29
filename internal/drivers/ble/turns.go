@@ -16,7 +16,7 @@ const turnLimit = time.Second
 type turns struct {
 	mu      sync.Mutex
 	queue   []turn
-	begun   bool          // the first request in the queue is being handled
+	started map[turn]bool // godbus called the handler of these
 	changed chan struct{} // closed and replaced when the queue gets shorter
 }
 
@@ -31,7 +31,7 @@ func turnOf(m *dbus.Message) turn {
 	return turn{sender, m.Serial()}
 }
 
-func newTurns() *turns { return &turns{changed: make(chan struct{})} }
+func newTurns() *turns { return &turns{started: map[turn]bool{}, changed: make(chan struct{})} }
 
 // join puts a request that has just arrived at the end of the queue.
 func (t *turns) join(m *dbus.Message) {
@@ -52,8 +52,8 @@ func (t *turns) begin(m *dbus.Message) (done func()) {
 			t.mu.Unlock()
 			return func() {}
 		}
+		t.started[me] = true
 		if i == 0 {
-			t.begun = true
 			t.mu.Unlock()
 			return func() { t.end(me) }
 		}
@@ -81,7 +81,7 @@ func (t *turns) end(me turn) {
 func (t *turns) giveUp(first turn) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.begun && len(t.queue) > 0 && t.queue[0] == first {
+	if !t.started[first] && len(t.queue) > 0 && t.queue[0] == first {
 		t.shift()
 	}
 }
@@ -92,34 +92,33 @@ func (t *turns) drain() {
 	defer limit.Stop()
 	for {
 		t.mu.Lock()
-		n, more := len(t.queue), t.changed
-		t.mu.Unlock()
-		if n == 0 {
+		if len(t.queue) == 0 {
+			t.mu.Unlock()
 			return
 		}
+		first, more := t.queue[0], t.changed
+		t.mu.Unlock()
 		select {
 		case <-more:
 		case <-limit.C:
+			t.giveUp(first)
 			return
 		}
 	}
 }
 
-// clear forgets the requests that did not begin, because godbus refuses them from now on.
+// clear forgets the requests that no handler was called for, because godbus refuses them from now on.
 func (t *turns) clear() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.begun {
-		t.queue = t.queue[:1]
-	} else {
-		t.queue = nil
-	}
+	t.queue = slices.DeleteFunc(t.queue, func(q turn) bool { return !t.started[q] })
 	t.wake()
 }
 
 // shift removes the first request. Called with mu held.
 func (t *turns) shift() {
-	t.queue, t.begun = t.queue[1:], false
+	delete(t.started, t.queue[0])
+	t.queue = t.queue[1:]
 	t.wake()
 }
 
