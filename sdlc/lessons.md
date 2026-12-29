@@ -2,6 +2,29 @@
 
 Post-mortems and retro findings, newest first. Each entry: date, work item or incident, what happened, what changed (AGENTS.md line, check, REVIEW.md rule, eval).
 
+## 2026-12-29, retro of 0001-esp32-jig
+
+Decided with Jesus one by one.
+
+Changed:
+
+- **Review findings were lost.** #7, #10 and #31 listed about 25 faults that they did not fix, only in their descriptions, and nobody read those again. `REVIEW.md` rule:
+  they go in `sdlc/inbox/`. The old ones, checked against `main`, are in `sdlc/inbox/review-leftovers.md`.
+- **A flaky test stood for a week**, reported in #14 and #31: `TestWhatTheBoardDoesIsOnTheTimeline` failed 24 of 200 times under load. The cause was in the driver, which
+  handled a board's connection, requests and disconnection in goroutines without an order. They are now handled as they arrive; 0 of 200. The first fix, a wait, made new
+  ordering faults: the code review found them, the tests did not.
+- **#13 was merged into a branch that had been merged already**, and had to be done again as #14. The hook `sdlc/hooks/pr-base` blocks another base than `main`.
+- **The eval `jig-flash-unseen` had not run since 2026-12-21**, although the skill had changed, and its check looked at the wrong place in the serial log. Fixed, and
+  `sdlc/evals/README.md` now names the skill and its guides as reasons to run it.
+- **Ticket 18 was added to an open branch and got a code review only.** `AGENTS.md` line. Its missing reviews were done now: security found nothing. Conformance found that
+  its 100 connects had run on an earlier version; on the board, 91 of 91 now passed before the time was up. The verifier found one criterion that is not met: ending the run while a link
+  is up takes 2 to 3 s, not under 1 s. It is in the inbox.
+
+Not changed:
+
+- N3 and the radio shared by WiFi and Bluetooth: the spec was changed for them, as the process says.
+- The flashes that got no data: already in the inbox. Boards with the same USB identity: already in `AGENTS.md`.
+
 ## 2026-12-27, retro of 0002-auto-reset-adapter
 
 Jesus was away and had asked for the retro and its MR, so these were not discussed one by one. Merging the MR accepts them.

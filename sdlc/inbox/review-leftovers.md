@@ -24,6 +24,9 @@ None was reproduced. Line numbers are from that day.
 
 Bluetooth LE, from the reviews of the retro of `0001-esp32-jig` on 2026-12-29:
 
+- **Ending the run while a link is up takes 2 to 3 s, not under 1 s** as ticket 18 of `0001-esp32-jig` asks and has ticked (R24). Measured on the board, 5 of 5 times: 2.04
+  to 2.80 s (such as run `20261229T212617-b1cf1270`). The safe state was reached each time. An ordinary `ble.disconnect` takes 2 s too, so the wait is probably BlueZ's own.
+  The fake BlueZ disconnects at once, so `TestEndingTheRunStopsAConnect` cannot see it. Either the driver stops waiting, or the limit changes. `client.go:475`
 - When `ble.connect` runs out of time, its error does not always say how many attempts it made, and a time-out inside BlueZ's `Connect` is reported as "the services
   were not known in time". `internal/drivers/ble/client.go:427`
 - Not tested: BlueZ stopping during `ble.connect`, and the run ending while BlueZ's `Connect` call blocks. `internal/drivers/ble/connect_test.go`
