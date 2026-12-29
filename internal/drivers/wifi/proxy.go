@@ -110,6 +110,8 @@ func (p *proxy) login(w http.ResponseWriter, r *http.Request) (client, runID str
 		name, valid, err := p.d.opts.Tokens.Check(token)
 		if err != nil {
 			p.log.Error("cannot read the tokens; refusing the proxy request", "error", err)
+			p.refuse(w, core.TokensUnreadable)
+			return "", "", false
 		}
 		if valid {
 			return name, user, true
@@ -153,10 +155,14 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.d.event("proxy_request", map[string]any{"method": r.Method, "url": u.String(), "status": sw.status, "elapsed_ms": time.Since(start).Milliseconds()})
 }
 
-// refuse answers a request the jig will not pass on.
+// refuse answers a request the jig will not or, with a jig error, cannot pass on.
 func (p *proxy) refuse(w http.ResponseWriter, e *core.Error) {
 	w.Header().Set("Jig-Error", e.Code)
-	http.Error(w, e.Reason, http.StatusForbidden)
+	status := http.StatusForbidden
+	if e.Class == core.ClassJig {
+		status = http.StatusServiceUnavailable
+	}
+	http.Error(w, e.Reason, status)
 }
 
 // failed answers a request that could not reach the board.

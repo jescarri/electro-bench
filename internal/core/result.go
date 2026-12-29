@@ -69,6 +69,10 @@ func NotFound(code, format string, args ...any) *Error {
 // Unauthorized is the one answer to every request without a valid token.
 var Unauthorized = &Error{Code: "unauthorized", Reason: "A valid token is required.", Class: ClassUnauthorized}
 
+// TokensUnreadable is the answer to a request with a token while the jig cannot check any. Why it cannot is only in the
+// service log, because whoever asks is not known.
+var TokensUnreadable = Fail("tokens_unreadable", "The jig cannot read its list of tokens; its service log says why.")
+
 // asError turns any error into a jig error.
 func asError(err error) *Error {
 	var e *Error
