@@ -57,14 +57,13 @@ func optOffset(opts map[string]dbus.Variant) int {
 	return int(o)
 }
 
-func optDevice(opts map[string]dbus.Variant) dbus.ObjectPath {
+func optDevice(opts map[string]dbus.Variant) string {
 	p, _ := opts["device"].Value().(dbus.ObjectPath)
-	return p
+	return address(p)
 }
 
 func (g gattChar) ReadValue(opts map[string]dbus.Variant) ([]byte, *dbus.Error) {
-	c, dev := g.c, optDevice(opts)
-	c.d.afterConnected(dev)
+	c := g.c
 	if !c.can("read") {
 		return nil, dbus.NewError("org.bluez.Error.NotPermitted", []any{"Read not permitted"})
 	}
@@ -76,7 +75,7 @@ func (g gattChar) ReadValue(opts map[string]dbus.Variant) ([]byte, *dbus.Error) 
 		return nil, dbus.NewError("org.bluez.Error.InvalidOffset", []any{"Invalid offset"})
 	}
 	v = v[offset:]
-	data := map[string]any{"characteristic": c.uuid, "service": c.service, "device": address(dev)}
+	data := map[string]any{"characteristic": c.uuid, "service": c.service, "device": optDevice(opts)}
 	if offset > 0 {
 		data["offset"] = offset
 	}
@@ -85,8 +84,7 @@ func (g gattChar) ReadValue(opts map[string]dbus.Variant) ([]byte, *dbus.Error) 
 }
 
 func (g gattChar) WriteValue(v []byte, opts map[string]dbus.Variant) *dbus.Error {
-	c, dev := g.c, optDevice(opts)
-	c.d.afterConnected(dev)
+	c := g.c
 	typ, _ := opts["type"].Value().(string)
 	if !c.can("write", "write-without-response") {
 		return dbus.NewError("org.bluez.Error.NotPermitted", []any{"Write not permitted"})
@@ -99,7 +97,7 @@ func (g gattChar) WriteValue(v []byte, opts map[string]dbus.Variant) *dbus.Error
 	}
 	c.value = append(c.value[:offset:offset], v...)
 	c.mu.Unlock()
-	data := map[string]any{"characteristic": c.uuid, "service": c.service, "device": address(dev), "with_response": typ != "command"}
+	data := map[string]any{"characteristic": c.uuid, "service": c.service, "device": optDevice(opts), "with_response": typ != "command"}
 	if offset > 0 {
 		data["offset"] = offset
 	}
@@ -109,7 +107,6 @@ func (g gattChar) WriteValue(v []byte, opts map[string]dbus.Variant) *dbus.Error
 
 func (g gattChar) StartNotify() *dbus.Error {
 	c := g.c
-	c.d.afterConnected("")
 	if !c.can("notify", "indicate") {
 		return dbus.NewError("org.bluez.Error.NotSupported", []any{"Operation is not supported"})
 	}

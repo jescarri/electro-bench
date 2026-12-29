@@ -164,9 +164,9 @@ func TestWhatTheBoardDoesIsOnTheTimeline(t *testing.T) {
 	}
 }
 
-// A board may write in the same moment as it connects. The timeline then still shows the connection first, also on a busy machine:
-// the other goroutines here keep every processor busy, which makes the wrong order likely when nothing prevents it.
-func TestAConnectionComesBeforeItsFirstWrite(t *testing.T) {
+// A board may write or subscribe in the same moment as it connects. The timeline then still shows the connection first, also on a
+// busy machine: the other goroutines here keep every processor busy, which makes the wrong order likely when nothing prevents it.
+func TestAConnectionComesBeforeWhatTheBoardDoes(t *testing.T) {
 	b := start(t, fakebluez.Options{})
 	j := b.Take()
 	j.Observe("ble.device-start", heartRate, nil)
@@ -180,28 +180,29 @@ func TestAConnectionComesBeforeItsFirstWrite(t *testing.T) {
 			}
 		})
 	}
-	const boards = 50
-	for i := range boards {
+	want := []string{"advertising <nil>"}
+	for i := range 50 {
 		addr := fmt.Sprintf("24:0A:C4:00:01:%02X", i)
 		b.bluez.Central(addr)
-		if err := b.bluez.Write(addr, "2a39", []byte{1}, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	connected, writes := map[any]bool{}, 0
-	for _, e := range events(t, j, "ble") {
-		switch e.Type {
-		case "connected":
-			connected[e.Data["device"]] = true
-		case "write":
-			writes++
-			if !connected[e.Data["device"]] {
-				t.Errorf("the write of %v is on the timeline before its connection", e.Data["device"])
+		want = append(want, "connected "+addr)
+		if i%2 == 0 {
+			if err := b.bluez.Write(addr, "2a39", []byte{1}, true); err != nil {
+				t.Fatal(err)
 			}
+			want = append(want, "write "+addr)
+		} else {
+			if err := b.bluez.Subscribe("2a37", true); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, "subscribed <nil>") // BlueZ does not say who subscribes
 		}
 	}
-	if writes != boards {
-		t.Errorf("%d writes on the timeline, want %d", writes, boards)
+	var got []string
+	for _, e := range events(t, j, "ble") {
+		got = append(got, fmt.Sprintf("%s %v", e.Type, e.Data["device"]))
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("timeline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
