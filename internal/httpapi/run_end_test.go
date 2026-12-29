@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -239,7 +240,7 @@ func TestATimelineFileIsClosedAfterTheRunAndItsLastReader(t *testing.T) {
 	}
 
 	holder := jig.take()
-	for range 20 { // more than fits in the connection of a client that does not read
+	for range 6 { // more than fits in the connection of a client that does not read
 		talker.core.Event("talker", "said", map[string]any{"text": strings.Repeat("x", 1<<20)})
 	}
 	req, err := http.NewRequest(http.MethodPost, jig.url+"/v1/ops/run.follow", nil)
@@ -247,7 +248,15 @@ func TestATimelineFileIsClosedAfterTheRunAndItsLastReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+jig.token)
-	resp, err := http.DefaultClient.Do(req)
+	small := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err == nil {
+			err = conn.(*net.TCPConn).SetReadBuffer(64 << 10)
+		}
+		return conn, err
+	}}
+	defer small.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: small}).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +279,7 @@ func TestATimelineFileIsClosedAfterTheRunAndItsLastReader(t *testing.T) {
 		t.Fatalf("the reader's last line is %.200s", last)
 	}
 	eventually(t, "the file is closed after its last reader", func() bool { return opened.closed(1) })
-	if events := jig.timeline(`{"run":"` + holder.run + `","after":21}`); events[len(events)-1].Type != "run_end" {
+	if events := jig.timeline(`{"run":"` + holder.run + `","after":7}`); events[len(events)-1].Type != "run_end" {
 		t.Fatalf("the saved timeline ends with %+v", events[len(events)-1])
 	}
 }
