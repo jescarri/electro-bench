@@ -50,6 +50,7 @@ func (c *Core) expired(r *run) bool {
 
 var (
 	errStopping = Fail("service_stopping", "The jig's service is stopping.")
+	errGone     = Fail("client_gone", "The client went away before its run had started.")
 	errRunEnded = Refuse("run_ended", false, "The run ended while this operation was running.")
 )
 
@@ -152,7 +153,7 @@ type takeIn struct {
 	Label string `json:"label,omitempty" jsonschema:"who or what this run is for, shown to others with the token's name"`
 }
 
-func (c *Core) take(_ context.Context, call *Call, in takeIn) (takeOut, error) {
+func (c *Core) take(ctx context.Context, call *Call, in takeIn) (takeOut, error) {
 	if len(in.Label) > 100 {
 		return takeOut{}, BadInput("The label is longer than 100 characters.")
 	}
@@ -184,6 +185,9 @@ func (c *Core) take(_ context.Context, call *Call, in takeIn) (takeOut, error) {
 	if in.Label != "" {
 		holder += " (" + in.Label + ")"
 	}
+	if ctx.Err() != nil { // the client left while it waited, so nobody would release the run
+		return takeOut{}, c.goneOrStopping()
+	}
 	r, err := c.newRun(call.Client, holder)
 	if err != nil {
 		return takeOut{}, err
@@ -195,10 +199,27 @@ func (c *Core) take(_ context.Context, call *Call, in takeIn) (takeOut, error) {
 	c.mu.Unlock()
 	safe := c.safeState("run_start")
 	c.leave(r)
+	if ctx.Err() != nil {
+		why := c.goneOrStopping()
+		if why == errGone { // otherwise Close ends the run, with its own reason
+			c.end(r, "client_gone", 0)
+		}
+		return takeOut{}, why
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return takeOut{Run: r.info.ID, Holder: holder, ExpiresAt: c.expiresAt(r),
 		IdleSeconds: int(c.opts.IdleTimeout / time.Second), SafeState: safe}, nil
+}
+
+// goneOrStopping says why a client's request ended early.
+func (c *Core) goneOrStopping() *Error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopping {
+		return errStopping
+	}
+	return errGone
 }
 
 func (c *Core) newRun(client, holder string) (*run, error) {
@@ -215,7 +236,9 @@ func (c *Core) newRun(client, holder string) (*run, error) {
 		var f *os.File
 		if f, err = c.store.open(filepath.Join(dir, timelineFile), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600); err == nil {
 			r.tl = newTimeline(f, c.clock)
-			_, err = r.tl.append("core", "run_start", map[string]any{"run": r.info.ID, "holder": holder})
+			if _, err = r.tl.append("core", "run_start", map[string]any{"run": r.info.ID, "holder": holder}); err != nil {
+				_ = r.tl.close()
+			}
 		}
 	}
 	if err != nil {
@@ -344,18 +367,24 @@ type holdStatus struct {
 	Yours     bool   `json:"yours" jsonschema:"whether the token and run ID sent with this request hold the jig"`
 	Holder    string `json:"holder,omitempty"`
 	Since     *Time  `json:"since,omitempty"`
-	ExpiresAt *Time  `json:"expires_at,omitempty"`
+	Ending    bool   `json:"ending,omitempty" jsonschema:"the run is ending: nobody can use the jig until that is done"`
+	ExpiresAt *Time  `json:"expires_at,omitempty" jsonschema:"when the hold ends without another operation; absent while the run ends"`
 }
 
 func (c *Core) holdStatus(_ context.Context, call *Call, _ noInput) (holdStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	r := c.run
-	if r == nil || c.expired(r) {
+	if r == nil {
 		return holdStatus{}, nil
 	}
-	at := c.expiresAt(r)
-	return holdStatus{Held: true, Yours: r.heldBy(call.Client, call.RunID), Holder: r.info.Holder, Since: &r.info.Started, ExpiresAt: &at}, nil
+	s := holdStatus{Held: true, Yours: r.heldBy(call.Client, call.RunID), Holder: r.info.Holder, Since: &r.info.Started,
+		Ending: r.ending || c.expired(r)}
+	if !s.Ending {
+		at := c.expiresAt(r)
+		s.ExpiresAt = &at
+	}
+	return s, nil
 }
 
 // watchExpiry ends the run when its hold expires, and keeps the disk below its limit.

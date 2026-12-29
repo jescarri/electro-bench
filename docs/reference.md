@@ -708,7 +708,8 @@ Observed:
 
 | Field | Type | | Description |
 | --- | --- | --- | --- |
-| `expires_at` | time |  |  |
+| `ending` | boolean |  | the run is ending: nobody can use the jig until that is done |
+| `expires_at` | time |  | when the hold ends without another operation; absent while the run ends |
 | `held` | boolean |  |  |
 | `holder` | string |  |  |
 | `since` | time |  |  |
@@ -986,7 +987,7 @@ Observed:
 | --- | --- | --- | --- |
 | `runs` | list |  |  |
 | `runs[].bundles` | list of string |  | IDs of the bundles uploaded or flashed |
-| `runs[].end_reason` | string |  | released, expired, service_stopped or service_crashed |
+| `runs[].end_reason` | string |  | released, expired, client_gone (the client left while its run started), service_stopped or service_crashed |
 | `runs[].ended` | time |  |  |
 | `runs[].holder` | string |  |  |
 | `runs[].jig_version` | string |  |  |
