@@ -19,7 +19,14 @@ HEREDOC = re.compile(r"(<<-?[ \t]*(?:\\|(['\"]))?([^\s'\"<>;&|()]+)(?(2)\2)[^\n]
 def bases(command):
     """The bases that the gh commands in a shell command give to a pull request."""
     command = HEREDOC.sub(r"\1", command)  # the text of a heredoc is no command
-    command = re.sub(r"""('[^']*'|"(?:\\.|[^"\\])*")|(?<!\S)#[^\n]*""", lambda m: m[1] or "", command, flags=re.S)  # nor is a comment
+    # Nor is a comment. Quotes inside "$(...)" can hide where one starts, so the command is also read with only whole lines removed.
+    whole = re.sub(r"(?m)^\s*#.*$", "", command)
+    command = re.sub(r"""('[^']*'|"(?:\\.|[^"\\])*")|(?<!\S)#[^\n]*""", lambda m: m[1] or "", command, flags=re.S)
+    return in_words(command) + in_words(whole)
+
+
+def in_words(command):
+    """The bases in a shell command without heredocs and comments."""
     command = re.sub(r"\d*[<>]&\d", " ", command)
     lexer = shlex.shlex(command.replace("\\\n", " ").replace("\n", " ; "), posix=True, punctuation_chars=";&|()<>")
     lexer.whitespace_split = True
@@ -45,8 +52,8 @@ def of_gh(words):
             return []
         return [m[1] for w in words if (m := re.fullmatch(r"(?:-[fF]|--(?:raw-)?field=)?base=(.+)", w))]
     rest = words[1:]
-    while rest and rest[0] in ("-R", "--repo", "pr"):
-        rest = rest[1 if rest[0] == "pr" else 2:]
+    while rest and re.match(r"pr$|-R|--repo\b", rest[0]):
+        rest = rest[2 if rest[0] in ("-R", "--repo") else 1:]
     if "pr" not in words or rest[:1] not in (["create"], ["new"], ["edit"]):
         return []
     found = [after for word, after in zip(words, words[1:]) if re.fullmatch(r"--base|-[a-zA-Z]*B", word)]

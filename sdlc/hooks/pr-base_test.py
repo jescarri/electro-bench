@@ -17,7 +17,8 @@ class PRBase(unittest.TestCase):
         for c in ("gh pr create --head a --base sdlc/0001-x/spec-r2 --title t", "gh pr create --base=other", "gh pr create -B other",
                   "git push && gh pr create \\\n  --title 'a; b' \\\n  --base other", "gh pr edit 13 --base other", "x=$(gh pr create --base other)",
                   "cat <<'E' >f\ndon't\nE\ngh pr create --base other",
-                  "gh pr create --title t --body \"$(cat <<'EOF'\nfix \"a (b) c\" here; don't\nEOF\n)\" --base other", "gh pr new --base other", "gh pr create --body \"Text\n## Notes\" --base other",
+                  "gh pr create --title t --body \"$(cat <<'EOF'\nfix \"a (b) c\" here; don't\nEOF\n)\" --base other", "gh pr new --base other", "gh --repo=o/r pr create --base other", "gh pr -Ro/r create --base other",
+                  "gh pr create --body \"$(echo \"a # b\")\" --base other", "gh pr create --body \"Text\n## Notes\" --base other",
                   "gh pr -R o/r create --base other", "/usr/bin/gh pr create --base other", "gh pr create -fB other",
                   "gh pr create --title x 2>&1 --base other", "# here's the PR\ngh pr create --base other\n# that's all",
                   "gh -R o/r pr create --base other", "gh api -X PATCH repos/o/r/pulls/13 -f base=other"):
