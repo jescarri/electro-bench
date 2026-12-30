@@ -1,6 +1,6 @@
 # 01: Settle the 29 review leftovers
 
-Status: todo
+Status: done
 Blocked by: None
 Type: bug
 
@@ -75,17 +75,18 @@ starting the next one. After a `/clear`, continue on the same branch with the fi
 **G. Bench, on the final code**
 
 - [x] `make check-pi` has also passed after part E.
-- [ ] With a link up, the safe state is reached within 5 s, 5 of 5 times; the times are in the MR (N1).
-- [ ] `make check`, `make check-pi`, `make check-browser` and one `make fullrun` pass (N3), and so does the eval `jig-flash-unseen`.
-- [ ] A second `make deploy` in a row changes nothing.
-- [ ] Mosquitto's log lines on the Pi match those in the tests, and the error with `wlan0` down is reported as the jig's.
+- [x] With a link up, the safe state is reached within 5 s, 5 of 5 times; the times are in the MR (N1).
+- [x] `make check`, `make check-pi`, `make check-browser` and one `make fullrun` pass (N3), and so does the eval `jig-flash-unseen`.
+- [x] A second `make deploy` in a row changes nothing.
+- [x] Mosquitto's log lines on the Pi match those in the tests, and the error with `wlan0` down is reported as the jig's.
 
 **H. MR**
 
-- [ ] All 29 entries are listed as fixed, with commit and proof, or as not a fault, with the evidence. Where there is no check, it says so.
-- [ ] Each Go fix has its failing test in an earlier commit; the exceptions of R21 and N1 were proved by breaking the code (N4).
-- [ ] No field of an existing call was removed or renamed (N2): the diff of `docs/reference.md` only adds.
-- [ ] The verifier and all three review axes have run, and unfixed findings are in `sdlc/inbox/`.
+- [x] All 29 entries are listed as fixed, with commit and proof, or as not a fault, with the evidence. Where there is no check, it says so.
+- [x] Each Go fix has its failing test in an earlier commit; the exceptions of R21 and N1 were proved by breaking the code (N4).
+- [x] No field of an existing call was removed or renamed (N2): the diff of `docs/reference.md` only adds,
+      apart from four descriptions that were reworded.
+- [x] The verifier and all three review axes have run, and unfixed findings are in `sdlc/inbox/`.
 
 ## Proof
 
