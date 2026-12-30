@@ -359,22 +359,36 @@ func TestAnyClientIDIsShownAndNoneSpeaksForAnother(t *testing.T) {
 	if _, err := as(t, b.agent, "victim", "agent", "agent-secret-2"); err != nil {
 		t.Fatal(err)
 	}
-	long := strings.Repeat("long", 16000) // a line of mosquitto's log of 64 KB
+	// mosquitto cuts the lines of its log at 999 bytes, so of a long ID only the start is known. What stands before the cut
+	// may look like the end of a line.
+	long := strings.Repeat("long", 16000)
+	pad := func(text string) string { return text + strings.Repeat(" ", 2000) }
+	cutAfter := func(start, id, end string) string {
+		return id + strings.Repeat("a", 999-len(start+id+end)) + end + "and more"
+	}
 	ids := []string{"with a space", "x (p2, c1, k60, u'agent')", "victim closed its connection", "victim disconnected due to protocol error",
-		"victim disconnected: Success", "jig-internal", "é \"quoted\"", long, "after the long one"}
+		"victim disconnected: Success", "jig-internal", "é \"quoted\"", long, pad("victim closed its connection."),
+		pad("x (p2, c1, k60, u'jig-internal')."), cutAfter("Client ", "victim disconnected: ", "."), "ends in spaces  ", "the last one"}
 	for _, id := range ids {
 		c, err := as(t, b.board, id, "board", "board-secret-1")
 		if err != nil {
 			t.Fatalf("%.40q: %v", id, err)
 		}
-		waitEvent(b.Jig, "client_connected", func(e event) bool { return e.Data["client"] == id && e.Data["user"] == "board" })
+		shown := func(e event) bool {
+			client, _ := e.Data["client"].(string)
+			if len(id) > 900 {
+				return len(client) > 900 && strings.HasPrefix(id, client)
+			}
+			return client == id
+		}
+		waitEvent(b.Jig, "client_connected", func(e event) bool { return shown(e) && (len(id) > 900 || e.Data["user"] == "board") })
 		if s := b.status(); len(s.Clients) != 2 {
 			t.Errorf("%.40q: %d clients", id, len(s.Clients))
 		}
 		c.Disconnect(20)
-		waitEvent(b.Jig, "client_disconnected", func(e event) bool { return e.Data["client"] == id })
+		waitEvent(b.Jig, "client_disconnected", shown)
 	}
-	for _, id := range []string{"victim", "victim closed its connection"} { // refused
+	for _, id := range []string{"victim", "victim closed its connection", "victim disconnected: Success", pad("victim closed its connection.")} { // refused
 		if _, err := as(t, b.board, id, "board", "wrong"); err == nil {
 			t.Fatal("it is not refused")
 		}
