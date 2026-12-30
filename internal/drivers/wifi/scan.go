@@ -40,6 +40,9 @@ func (d *Driver) scan(ctx context.Context, _ *core.Call, _ struct{}) (scanOut, e
 		}
 		defer d.freeRadio()
 		if out, err := d.opts.System.Command(ctx, "ip", "link", "set", iface, "up"); err != nil {
+			if ctx.Err() != nil {
+				return scanOut{}, ctx.Err() // the core says why
+			}
 			return scanOut{}, core.Fail("wifi_scan_failed", "The jig could not turn %s on to scan: %v %s", iface, err, out)
 		}
 		defer func() { _, _ = d.opts.System.Command(context.WithoutCancel(ctx), "ip", "link", "set", iface, "down") }()
@@ -53,7 +56,13 @@ func (d *Driver) scan(ctx context.Context, _ *core.Call, _ struct{}) (scanOut, e
 		if err == nil || !strings.Contains(strings.Join(lines, " "), "busy") {
 			break
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+		}
+	}
+	if ctx.Err() != nil {
+		return scanOut{}, ctx.Err()
 	}
 	if err != nil {
 		return scanOut{}, core.Fail("wifi_scan_failed", "The scan did not run: %v", err)
