@@ -263,3 +263,5 @@ Agreed with jescarri on 2026-12-29:
 - A, from the reviews: `net-rollback.sh` has `extend`, and `confirm` fails when the change was undone already.
 - D, from the reviews: a redirect to another device does not carry `secret_headers`.
 - `internal/jigtest/jigtest.go` did not have to change: the tests have their own helpers.
+- C, from the verifier: `serial.wait` works off the recorder's queue without ending the line that is being printed.
+- The "reference only adds" check of N2 holds for fields. Four descriptions were reworded.

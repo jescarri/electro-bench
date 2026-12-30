@@ -128,7 +128,7 @@ later in the run. Flags are visible to other users of your machine in the proces
 (`printf` needs a value without `"` and `\`; otherwise build the JSON with `jq -n --arg`, from the environment and not from an argument.)
 
 Not hidden: secrets of fewer than 4 bytes (the answer has a `warnings` entry), secrets from an earlier run that the board prints again, secrets
-the board prints as hex or base64, secrets in the address or body of `wifi http`, and everything in the raw serial log of the record.
+as hex or base64, from the board or from you, secrets in the address or body of `wifi http`, and everything in the raw serial log of the record.
 
 ## What happened, afterwards
 

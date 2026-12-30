@@ -33,7 +33,7 @@ Give secrets with `--input -`, as JSON on standard input: other users of your ma
 
 - a secret of fewer than 4 bytes, outside its own field: the answer has a warning;
 - a secret of an earlier run that the board prints again, such as a password it has stored: the jig keeps no secrets after a run;
-- a secret that the board prints in another form, such as hex or base64;
+- a secret in another form, such as hex or base64, whether the board prints it or you give it;
 - a secret in the address or the body of a `wifi.http` request, unless it was also given as a secret in the run;
 - anything in the raw serial log of the run's record, which has what the board printed, unchanged.
 
