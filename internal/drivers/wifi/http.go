@@ -162,6 +162,9 @@ func (d *Driver) request(ctx context.Context, _ *core.Call, in httpIn) (httpOut,
 		if next.URL.Hostname() != u.Hostname() {
 			for name := range in.Secret {
 				next.Header.Del(name)
+				if strings.EqualFold(name, "Host") {
+					next.Host = "" // the one in the address
+				}
 			}
 		}
 		return nil
