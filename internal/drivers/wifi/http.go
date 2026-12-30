@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -58,13 +57,19 @@ func (in *httpIn) check() (*url.URL, []byte, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, nil, core.BadInput("url must be an http:// or https:// address, not %q.", in.URL)
 	}
+	if err := checkPort(u.Port()); err != nil {
+		return nil, nil, err
+	}
 	seen := map[string]bool{}
 	for _, headers := range []map[string]string{in.Headers, in.Secret} {
-		for name := range headers {
+		for name, value := range headers {
 			if key := strings.ToLower(name); seen[key] {
 				return nil, nil, core.BadInput("The header %q is given twice; upper and lower case do not matter.", http.CanonicalHeaderKey(name))
 			} else {
 				seen[key] = true
+			}
+			if err := checkHeader(name, value); err != nil {
+				return nil, nil, err
 			}
 		}
 	}
@@ -80,12 +85,40 @@ func (in *httpIn) check() (*url.URL, []byte, error) {
 	return u, body, nil
 }
 
+// hops passes on each request of a chain of redirects, and keeps the last answer until the next request is under way.
+type hops struct {
+	next http.RoundTripper
+	last *http.Response
+}
+
+func (h *hops) RoundTrip(req *http.Request) (*http.Response, error) {
+	if h.last != nil {
+		if u := req.URL; (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || checkPort(u.Port()) != nil {
+			return nil, fmt.Errorf("%s is not an address that the jig can ask", u.Redacted())
+		}
+	}
+	h.last = nil
+	resp, err := h.next.RoundTrip(req)
+	h.last = resp
+	return resp, err
+}
+
+// cause is an error of the HTTP client without the address that it puts in front.
+func cause(err error) string {
+	var u *url.Error
+	if errors.As(err, &u) {
+		err = u.Err
+	}
+	return err.Error()
+}
+
 func (d *Driver) request(ctx context.Context, _ *core.Call, in httpIn) (httpOut, error) {
 	u, body, err := in.check()
 	if err != nil {
 		return httpOut{}, err
 	}
 	timeout := time.Duration(in.TimeoutMS) * time.Millisecond
+	ctx, try := d.attempt(ctx)
 	req, err := http.NewRequestWithContext(ctx, in.Method, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return httpOut{}, core.BadInput("%v", err)
@@ -107,16 +140,14 @@ func (d *Driver) request(ctx context.Context, _ *core.Call, in httpIn) (httpOut,
 	} else if e := d.Destination(mustAddr("0.0.0.0")); e != nil && e.Code == "wifi_mode" {
 		return httpOut{}, e
 	}
-	client := &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:               nil,
-			DialContext:         d.dial(timeout),
-			TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // boards have self-made certificates
-			TLSHandshakeTimeout: timeout,
-			DisableKeepAlives:   true,
-		},
-	}
+	hops := &hops{next: &http.Transport{
+		Proxy:               nil,
+		DialContext:         d.dial(timeout),
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // boards have self-made certificates
+		TLSHandshakeTimeout: timeout,
+		DisableKeepAlives:   true,
+	}}
+	client := &http.Client{Timeout: timeout, Transport: hops}
 	if in.NoRedirect {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
@@ -124,19 +155,31 @@ func (d *Driver) request(ctx context.Context, _ *core.Call, in httpIn) (httpOut,
 	resp, err := client.Do(req)
 	elapsed := time.Since(start).Milliseconds()
 	if err != nil {
-		if e := refusal(err); e != nil {
-			return httpOut{}, e
+		if last := hops.last; last != nil { // the device answered, with a redirect that cannot be followed
+			return httpOut{Answered: true, Reason: "the redirect was not followed: " + cause(err), Status: last.StatusCode, Headers: last.Header,
+				URL: last.Request.URL.String(), ElapsedMS: elapsed}, nil
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && refusal(err) == nil {
 			return httpOut{}, ctx.Err()
 		}
-		return httpOut{Answered: false, Reason: describe(err), ElapsedMS: elapsed}, nil
+		jig, reason := try.fault(err)
+		if jig != nil {
+			return httpOut{}, jig
+		}
+		return httpOut{Answered: false, Reason: reason, ElapsedMS: elapsed}, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, bodyLimit+1))
 	out := httpOut{Answered: true, Status: resp.StatusCode, Headers: resp.Header, URL: resp.Request.URL.String(), ElapsedMS: time.Since(start).Milliseconds()}
 	if err != nil {
-		out.Reason = "the body ended early: " + describe(err)
+		if ctx.Err() != nil {
+			return httpOut{}, ctx.Err()
+		}
+		jig, reason := try.fault(err)
+		if jig != nil {
+			return httpOut{}, jig
+		}
+		out.Reason = "the body ended early: " + reason
 	}
 	if len(data) > bodyLimit {
 		data, out.Truncated = data[:bodyLimit], true
@@ -147,20 +190,4 @@ func (d *Driver) request(ctx context.Context, _ *core.Call, in httpIn) (httpOut,
 		out.BodyBase64 = base64.StdEncoding.EncodeToString(data)
 	}
 	return out, nil
-}
-
-// describe says briefly why a device did not answer.
-func describe(err error) string {
-	var ne net.Error
-	switch {
-	case errors.Is(err, os.ErrDeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
-		return "timeout: no answer in time"
-	case strings.Contains(err.Error(), "connection refused"):
-		return "connection refused: nothing listens on that port"
-	case strings.Contains(err.Error(), "no route to host") || strings.Contains(err.Error(), "host is unreachable"):
-		return "no route to host: no device has that address"
-	case strings.Contains(err.Error(), "no such host"):
-		return "the name does not resolve"
-	}
-	return fmt.Sprintf("%v", err)
 }

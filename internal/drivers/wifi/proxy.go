@@ -149,6 +149,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer context.AfterFunc(runCtx, cancel)()
 	start := time.Now()
 	sw := &statusWriter{ResponseWriter: w}
+	ctx, _ = p.d.attempt(ctx)
 	p.reverse.ServeHTTP(sw, r.WithContext(ctx))
 	u := *r.URL
 	u.User = nil
@@ -159,28 +160,34 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (p *proxy) refuse(w http.ResponseWriter, e *core.Error) {
 	w.Header().Set("Jig-Error", e.Code)
 	status := http.StatusForbidden
-	if e.Class == core.ClassJig {
+	switch e.Class {
+	case core.ClassJig:
 		status = http.StatusServiceUnavailable
+	case core.ClassInput:
+		status = http.StatusBadRequest
 	}
 	http.Error(w, e.Reason, status)
 }
 
 // failed answers a request that could not reach the board.
 func (p *proxy) failed(w http.ResponseWriter, r *http.Request, err error) {
-	if e := refusal(err); e != nil {
-		p.refuse(w, e)
-		return
-	}
-	if r.Context().Err() != nil {
+	if r.Context().Err() != nil && refusal(err) == nil {
 		return // the browser went away, or the run ended
 	}
+	jig, reason := r.Context().Value(attemptKey{}).(*attempt).fault(err)
+	if jig != nil {
+		p.refuse(w, jig)
+		return
+	}
 	w.Header().Set("Jig-Error", "board_no_answer")
-	http.Error(w, "The device did not answer: "+describe(err), http.StatusBadGateway)
+	http.Error(w, "The device did not answer: "+reason, http.StatusBadGateway)
 }
 
 // tunnel passes a CONNECT through, as browsers do for WebSockets and HTTPS.
 func (p *proxy) tunnel(w http.ResponseWriter, r *http.Request, runCtx context.Context, client, runID string) {
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, _ := p.d.attempt(r.Context())
+	r = r.WithContext(ctx)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	board, err := p.d.dialChecked(ctx, r.Host, 10*time.Second)
 	cancel()
 	if err != nil {
