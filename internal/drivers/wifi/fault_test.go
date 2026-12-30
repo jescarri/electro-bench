@@ -169,7 +169,7 @@ func TestARequestThatCannotBeSentIsInvalidInput(t *testing.T) {
 	for _, more := range []string{
 		`"headers":{"bad name":"x"}`, `"headers":{"":"x"}`, `"headers":{"X-A":"line\nend-value"}`, `"secret_headers":{"X-A":"line\r\nend-value"}`,
 		`"headers":{"Host":"a b"}`, `"headers":{"Host":"a/b"}`, `"headers":{"Host":"[::1"}`, `"headers":{"Host":"a:b:c"}`,
-		`"headers":{"Host":"a:b:80"}`, `"headers":{"Host":"a:70000"}`, `"secret_headers":{"Host":"::1"}`, `"method":"GE T"`,
+		`"headers":{"Host":"a:b:80"}`, `"headers":{"Host":"a]"}`, `"headers":{"Host":":80"}`, `"headers":{"Host":"a:70000"}`, `"secret_headers":{"Host":"::1"}`, `"method":"GE T"`,
 	} {
 		r := j.Op("wifi.http", fmt.Sprintf(`{"url":"http://%s/",%s}`, address, more))
 		if r.Status != http.StatusBadRequest || r.Error.Code != "invalid_input" || strings.Contains(r.Body, "end-value") {
