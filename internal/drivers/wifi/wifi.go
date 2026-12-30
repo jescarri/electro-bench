@@ -252,6 +252,13 @@ func (d *Driver) AccessPoint() (netip.Addr, <-chan struct{}, error) {
 	return d.ap.address, d.ap.ended, nil
 }
 
+// step runs one command of a change to the Pi's network, for a limited time.
+func (d *Driver) step(ctx context.Context, program string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.opts.StepLimit)
+	defer cancel()
+	return d.opts.System.Command(ctx, program, args...)
+}
+
 // restoreNetwork removes what the modes changed in the Pi's network, also after a crash of the service.
 func (d *Driver) restoreNetwork(ctx context.Context) error {
 	sys := d.opts.System
@@ -268,7 +275,7 @@ func (d *Driver) restoreNetwork(ctx context.Context) error {
 	}
 	if sys.HasInterface(d.opts.Interface) {
 		for _, args := range [][]string{{"addr", "flush", "dev", d.opts.Interface}, {"link", "set", d.opts.Interface, "down"}} {
-			if out, err := sys.Command(ctx, "ip", args...); err != nil {
+			if out, err := d.step(ctx, "ip", args...); err != nil {
 				errs = append(errs, fmt.Errorf("ip %s: %w %s", strings.Join(args, " "), err, out))
 			}
 		}
@@ -364,7 +371,7 @@ func (d *Driver) turnOff(ctx context.Context, _ *core.Call, _ struct{}) (offOut,
 	d.mu.Lock()
 	mode := d.mode
 	d.mu.Unlock()
-	return offOut{mode}, d.off(ctx, "requested")
+	return offOut{mode}, d.off(context.WithoutCancel(ctx), "requested") // also when the client leaves
 }
 
 // Operations implements core.Driver.

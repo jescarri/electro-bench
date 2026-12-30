@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -29,9 +30,9 @@ type accessPoint struct {
 	stopping atomic.Bool
 	ended    chan struct{} // closed when this access point ends
 
-	mu       sync.Mutex
-	internet bool
-	devices  map[string]*device // by MAC address
+	mu      sync.Mutex
+	way     way                // to the internet; changes with the driver's change held, so its holder reads it without mu
+	devices map[string]*device // by MAC address
 }
 
 type device struct {
@@ -47,13 +48,15 @@ type apStatus struct {
 	Address  string   `json:"address" jsonschema:"the Pi's address on the access point"`
 	Network  string   `json:"network"`
 	Internet bool     `json:"internet"`
+	Unknown  bool     `json:"internet_unknown,omitempty" jsonschema:"true when a failure left the jig unsure whether the board reaches the internet; internet is true while any part of the way there may be open"`
 	Devices  []device `json:"devices"`
 }
 
 func (ap *accessPoint) status() apStatus {
 	ap.mu.Lock()
 	defer ap.mu.Unlock()
-	s := apStatus{SSID: ap.ssid, Channel: ap.channel, Address: ap.address.String(), Internet: ap.internet, Devices: []device{}}
+	s := apStatus{SSID: ap.ssid, Channel: ap.channel, Address: ap.address.String(), Internet: ap.way.maybeOpen(),
+		Unknown: ap.way.reach() == unknown, Devices: []device{}}
 	for _, dev := range ap.devices {
 		s.Devices = append(s.Devices, *dev)
 	}
@@ -130,8 +133,12 @@ func (d *Driver) apStart(ctx context.Context, _ *core.Call, in apIn) (apOut, err
 		"network": d.opts.Network.String()})
 	if in.Internet {
 		if err := d.setInternet(ctx, ap, true); err != nil {
-			_ = d.off(context.WithoutCancel(ctx), "failed")
-			return apOut{}, err
+			reason := "The jig could not switch internet access on, so it ended the access point: " + oneLine(err) + "."
+			var e *core.Error
+			if errors.As(d.off(context.WithoutCancel(ctx), "failed"), &e) {
+				reason += " " + e.Reason
+			}
+			return apOut{}, core.Fail("wifi_failed", "%s", reason)
 		}
 	}
 	return apOut{ap.status()}, nil
@@ -308,75 +315,6 @@ func (d *Driver) watch(ap *accessPoint, c *proc.Child) {
 func (d *Driver) apRules(ap *accessPoint, internet bool) rules {
 	return rules{Mode: modeAP, Interface: d.opts.Interface, Uplink: d.opts.Uplink, Address: ap.address, Network: d.opts.Network,
 		BrokerPort: d.opts.BrokerPort, Internet: internet}
-}
-
-type internetIn struct {
-	On bool `json:"on" jsonschema:"whether devices on the access point reach the internet"`
-}
-
-type internetOut struct {
-	Internet bool `json:"internet"`
-}
-
-func (d *Driver) internet(ctx context.Context, _ *core.Call, in internetIn) (internetOut, error) {
-	d.change.Lock()
-	defer d.change.Unlock()
-	d.mu.Lock()
-	mode, ap := d.mode, d.ap
-	d.mu.Unlock()
-	if mode != modeAP {
-		return internetOut{}, refuse(mode, modeAP)
-	}
-	return internetOut{in.On}, d.setInternet(ctx, ap, in.On)
-}
-
-// setInternet changes the firewall, forwarding and DNS without touching the radio, so devices stay connected.
-// Called with change held.
-func (d *Driver) setInternet(ctx context.Context, ap *accessPoint, on bool) error {
-	var servers []string
-	if on {
-		var err error
-		if servers, err = d.opts.Resolvers(); err != nil || len(servers) == 0 {
-			return core.Fail("wifi_failed", "The Pi has no DNS server to pass on (%v), so internet access stays off.", err)
-		}
-	}
-	resolv := ""
-	for _, s := range servers {
-		resolv += "nameserver " + s + "\n"
-	}
-	fail := func(err error) error {
-		return core.Fail("wifi_failed", "The jig could not switch internet access: %v", err)
-	}
-	if !on {
-		if err := os.WriteFile(filepath.Join(d.opts.Dir, "resolv.conf"), nil, 0o644); err != nil {
-			return fail(err)
-		}
-	}
-	if err := d.loadFirewall(ctx, d.apRules(ap, on)); err != nil {
-		return fail(err)
-	}
-	value := "0"
-	if on {
-		value = "1"
-	}
-	for _, iface := range []string{d.opts.Interface, d.opts.Uplink} {
-		if _, err := d.opts.System.Sysctl("net/ipv4/conf/"+iface+"/forwarding", value); err != nil {
-			return fail(err)
-		}
-	}
-	if on {
-		if err := os.WriteFile(filepath.Join(d.opts.Dir, "resolv.conf"), []byte(resolv), 0o644); err != nil {
-			return fail(err)
-		}
-	}
-	ap.mu.Lock()
-	changed := ap.internet != on
-	ap.internet = on
-	ap.mu.Unlock()
-	if changed {
-		d.event("internet", map[string]any{"on": on})
-	}
-	return nil
 }
 
 // scrub hides a password in a program's message.
