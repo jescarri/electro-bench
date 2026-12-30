@@ -61,12 +61,15 @@ func (w way) String() string {
 func (d *Driver) setPart(ctx context.Context, ap *accessPoint, part int, want state, servers string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.opts.StepLimit)
 	defer cancel()
-	after := want
+	was, after := ap.way[part], want
+	if want == open { // it may be open before the step returns
+		ap.set(part, unknown)
+	}
 	var err error
 	switch part {
 	case partFirewall:
 		if err = d.loadFirewall(ctx, d.apRules(ap, want == open)); err != nil {
-			after = ap.way[part] // nft changes everything or nothing
+			after = was // nft changes everything or nothing
 			var exit *exec.ExitError
 			if ctx.Err() != nil || (errors.As(err, &exit) && !exit.Exited()) {
 				after = unknown
@@ -82,7 +85,7 @@ func (d *Driver) setPart(ctx context.Context, ap *accessPoint, part int, want st
 		}
 		if _, err = d.opts.System.Sysctl("net/ipv4/conf/"+iface+"/forwarding", value); err != nil {
 			err = fmt.Errorf("forwarding on %s: %w", iface, err)
-			after = ap.way[part]
+			after = was
 		}
 	case partDNS:
 		path := filepath.Join(d.opts.Dir, "resolv.conf")
@@ -90,7 +93,7 @@ func (d *Driver) setPart(ctx context.Context, ap *accessPoint, part int, want st
 			servers = ""
 		}
 		if err = os.WriteFile(path, []byte(servers), 0o644); err != nil {
-			after = ap.way[part]
+			after = was
 			if b, e := os.ReadFile(path); e == nil { // dnsmasq keeps its servers when it cannot read the file
 				after = closed
 				if len(b) > 0 {
@@ -99,10 +102,14 @@ func (d *Driver) setPart(ctx context.Context, ap *accessPoint, part int, want st
 			}
 		}
 	}
-	ap.mu.Lock()
-	ap.way[part] = after
-	ap.mu.Unlock()
+	ap.set(part, after)
 	return err
+}
+
+func (ap *accessPoint) set(part int, s state) {
+	ap.mu.Lock()
+	defer ap.mu.Unlock()
+	ap.way[part] = s
 }
 
 // setInternet changes the firewall, forwarding and DNS without touching the radio, so devices stay connected. It goes on

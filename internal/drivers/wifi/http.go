@@ -23,8 +23,8 @@ const bodyLimit = 1 << 20
 type httpIn struct {
 	URL        string            `json:"url" jsonschema:"http:// or https:// address of a device on the test WiFi, such as http://192.168.4.1/"`
 	Method     string            `json:"method,omitempty" jsonschema:"default GET"`
-	Headers    map[string]string `json:"headers,omitempty" jig:"headers"`
-	Secret     map[string]string `json:"secret_headers,omitempty" jig:"secret" jsonschema:"more headers, whose values are treated as secrets"`
+	Headers    map[string]string `json:"headers,omitempty" jig:"headers" jsonschema:"headers to send. A login or a key belongs in secret_headers"`
+	Secret     map[string]string `json:"secret_headers,omitempty" jig:"secret" jsonschema:"more headers, whose values are treated as secrets. A redirect to another device does not take them along"`
 	Body       string            `json:"body,omitempty" jsonschema:"text to send"`
 	BodyBase64 string            `json:"body_base64,omitempty" jsonschema:"bytes to send, instead of body"`
 	TimeoutMS  int               `json:"timeout_ms,omitempty" jsonschema:"up to 60000; default 10000"`
@@ -41,6 +41,14 @@ type httpOut struct {
 	Truncated  bool                `json:"truncated,omitempty" jsonschema:"the body was longer than 1 MB"`
 	URL        string              `json:"url,omitempty" jsonschema:"the last address, after redirects"`
 	ElapsedMS  int64               `json:"elapsed_ms"`
+}
+
+// OnTimeline implements core.TimelineForm: in an encoded body nobody recognises a secret, so it is hidden before.
+func (o httpOut) OnTimeline(secrets []string) any {
+	if data, err := base64.StdEncoding.DecodeString(o.BodyBase64); err == nil && len(data) > 0 {
+		o.BodyBase64 = base64.StdEncoding.EncodeToString(core.Hide(data, secrets))
+	}
+	return o
 }
 
 func (in *httpIn) check() (*url.URL, []byte, error) {
@@ -147,7 +155,17 @@ func (d *Driver) request(ctx context.Context, _ *core.Call, in httpIn) (httpOut,
 		TLSHandshakeTimeout: timeout,
 		DisableKeepAlives:   true,
 	}}
-	client := &http.Client{Timeout: timeout, Transport: hops}
+	client := &http.Client{Timeout: timeout, Transport: hops, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if next.URL.Hostname() != u.Hostname() {
+			for name := range in.Secret {
+				next.Header.Del(name)
+			}
+		}
+		return nil
+	}}
 	if in.NoRedirect {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}

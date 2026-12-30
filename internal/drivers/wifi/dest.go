@@ -103,6 +103,9 @@ func (d *Driver) dialChecked(ctx context.Context, address string, timeout time.D
 	if err != nil {
 		return nil, errRefused{core.BadInput("%q is not a host and a port.", address)}
 	}
+	if port == "" {
+		return nil, errRefused{core.BadInput("%q has no port.", address)}
+	}
 	var bad *core.Error
 	if errors.As(checkPort(port), &bad) {
 		return nil, errRefused{bad}
