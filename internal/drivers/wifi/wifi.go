@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jescarri/electro-bench/internal/core"
 )
@@ -47,6 +49,12 @@ type Options struct {
 	ProxyListen string
 	Tokens      Tokens
 	Log         *slog.Logger
+	// Lookup finds the IPv4 addresses of a device's name; default the Pi's resolver.
+	Lookup func(ctx context.Context, name string) ([]netip.Addr, error)
+	// Connect opens a connection to a device with the dialer that is set up for it; default the dialer itself.
+	Connect func(ctx context.Context, dialer *net.Dialer, address string) (net.Conn, error)
+	// StepLimit is how long one step of a change to the Pi's network may take; default 5 s.
+	StepLimit time.Duration
 }
 
 // Driver implements core.Driver.
@@ -118,6 +126,19 @@ func New(opts Options) *Driver {
 	}
 	if opts.Resolvers == nil {
 		opts.Resolvers = func() ([]string, error) { return resolvers("/etc/resolv.conf") }
+	}
+	if opts.Lookup == nil {
+		opts.Lookup = func(ctx context.Context, name string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip4", name)
+		}
+	}
+	if opts.Connect == nil {
+		opts.Connect = func(ctx context.Context, dialer *net.Dialer, address string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp4", address)
+		}
+	}
+	if opts.StepLimit == 0 {
+		opts.StepLimit = 5 * time.Second
 	}
 	return &Driver{opts: opts, mode: modeOff}
 }

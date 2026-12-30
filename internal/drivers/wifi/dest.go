@@ -3,6 +3,7 @@ package wifi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"syscall"
@@ -98,14 +99,34 @@ func (d *Driver) dial(timeout time.Duration) func(ctx context.Context, network, 
 // dialChecked connects to host:port on the test WiFi. An address the dialer could not even try, such as IPv6, is
 // refused by the rule too.
 func (d *Driver) dialChecked(ctx context.Context, address string, timeout time.Duration) (net.Conn, error) {
-	if host, _, err := net.SplitHostPort(address); err == nil {
-		if ip, err := netip.ParseAddr(host); err == nil {
-			if e := d.Destination(ip); e != nil {
-				return nil, errRefused{e}
-			}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	addrs := []netip.Addr{}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if e := d.Destination(ip); e != nil {
+			return nil, errRefused{e}
+		}
+		addrs = append(addrs, ip)
+	} else if addrs, err = d.opts.Lookup(ctx, host); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(timeout)
+	var first error
+	for i, ip := range addrs { // each gets its share of the time
+		conn, err := d.opts.Connect(ctx, d.Dialer(time.Until(deadline)/time.Duration(len(addrs)-i)), net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		if first == nil {
+			first = err
 		}
 	}
-	return d.Dialer(timeout).DialContext(ctx, "tcp4", address)
+	if first == nil {
+		first = fmt.Errorf("%s has no address", host)
+	}
+	return nil, first
 }
 
 func mustAddr(s string) netip.Addr {
