@@ -64,9 +64,6 @@ type Driver struct {
 	ap        *accessPoint
 	station   *station
 	lastError *core.Error // why the WiFi went off by itself
-
-	watchers map[int]func() // see OnAccessPointEnd
-	nextID   int
 }
 
 // New returns the driver.
@@ -206,6 +203,9 @@ func (d *Driver) off(ctx context.Context, why string) error {
 	d.mu.Lock()
 	mode, ap, st := d.mode, d.ap, d.station
 	d.mode, d.ap, d.station = modeOff, nil, nil
+	if ap != nil {
+		close(ap.ended)
+	}
 	d.mu.Unlock()
 	if ap != nil {
 		ap.stop()
@@ -218,45 +218,17 @@ func (d *Driver) off(ctx context.Context, why string) error {
 	if mode != modeOff {
 		d.event("off", map[string]any{"mode": mode, "why": why})
 	}
-	if mode == modeAP {
-		d.mu.Lock()
-		var tell []func()
-		for _, f := range d.watchers {
-			tell = append(tell, f)
-		}
-		d.mu.Unlock()
-		for _, f := range tell {
-			go f()
-		}
-	}
 	return err
 }
 
 // AccessPoint implements core.AccessPoint.
-func (d *Driver) AccessPoint() (netip.Addr, error) {
+func (d *Driver) AccessPoint() (netip.Addr, <-chan struct{}, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.ap == nil {
-		return netip.Addr{}, refuse(d.mode, modeAP)
+		return netip.Addr{}, nil, refuse(d.mode, modeAP)
 	}
-	return d.ap.address, nil
-}
-
-// OnAccessPointEnd implements core.AccessPoint.
-func (d *Driver) OnAccessPointEnd(f func()) func() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.watchers == nil {
-		d.watchers = map[int]func(){}
-	}
-	d.nextID++
-	id := d.nextID
-	d.watchers[id] = f
-	return func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		delete(d.watchers, id)
-	}
+	return d.ap.address, d.ap.ended, nil
 }
 
 // restoreNetwork removes what the modes changed in the Pi's network, also after a crash of the service.

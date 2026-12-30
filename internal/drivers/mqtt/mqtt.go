@@ -62,7 +62,6 @@ type broker struct {
 	board    netip.AddrPort
 	agent    netip.AddrPort
 	users    [2]string // board, agent
-	unwatch  func()
 	stopping atomic.Bool
 
 	mu      sync.Mutex
@@ -152,7 +151,6 @@ func (d *Driver) stop(why string) bool {
 		return false
 	}
 	b.stopping.Store(true)
-	b.unwatch()
 	b.client.Disconnect(100)
 	b.child.Stop()
 	d.event("stopped", map[string]any{"why": why})
@@ -202,7 +200,7 @@ func (d *Driver) start(ctx context.Context, _ *core.Call, in startIn) (startOut,
 	}
 	d.change.Lock()
 	defer d.change.Unlock()
-	addr, err := ap.AccessPoint()
+	addr, _, err := ap.AccessPoint()
 	if err != nil {
 		return startOut{}, err
 	}
@@ -217,16 +215,23 @@ func (d *Driver) start(ctx context.Context, _ *core.Call, in startIn) (startOut,
 		return startOut{}, core.Fail("mqtt_failed", "The broker did not start: %v", err)
 	}
 	// Leaving access point mode stops the broker.
-	b.unwatch = ap.OnAccessPointEnd(func() {
-		d.change.Lock()
-		defer d.change.Unlock()
-		d.mu.Lock()
-		current := d.broker == b
-		d.mu.Unlock()
-		if current {
-			d.stop("access_point_ended")
-		}
-	})
+	if _, ended, err := ap.AccessPoint(); err == nil {
+		go func() {
+			select {
+			case <-ended:
+			case <-b.child.Done():
+				return
+			}
+			d.change.Lock()
+			defer d.change.Unlock()
+			d.mu.Lock()
+			current := d.broker == b
+			d.mu.Unlock()
+			if current {
+				d.stop("access_point_ended")
+			}
+		}()
+	}
 	d.mu.Lock()
 	d.broker, d.lastError = b, nil
 	d.mu.Unlock()

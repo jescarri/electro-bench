@@ -63,10 +63,8 @@ func confined(t *testing.T, program string) {
 
 // accessPoint is a driver that offers an access point on 127.0.0.1, switched by fakeap.on and fakeap.off.
 type accessPoint struct {
-	mu       sync.Mutex
-	on       bool
-	watchers map[int]func()
-	next     int
+	mu    sync.Mutex
+	ended chan struct{} // nil while it is off
 }
 
 func (*accessPoint) Name() string                       { return "fakeap" }
@@ -77,40 +75,24 @@ func (a *accessPoint) Start(_ context.Context, c *core.Core) error {
 	return nil
 }
 
-func (a *accessPoint) AccessPoint() (netip.Addr, error) {
+func (a *accessPoint) AccessPoint() (netip.Addr, <-chan struct{}, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.on {
-		return netip.Addr{}, core.Refuse("wifi_mode", false, "The WiFi is in mode off; this needs mode access_point.").With("mode", "off")
+	if a.ended == nil {
+		return netip.Addr{}, nil, core.Refuse("wifi_mode", false, "The WiFi is in mode off; this needs mode access_point.").With("mode", "off")
 	}
-	return netip.MustParseAddr("127.0.0.1"), nil
-}
-
-func (a *accessPoint) OnAccessPointEnd(f func()) func() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.watchers == nil {
-		a.watchers = map[int]func(){}
-	}
-	a.next++
-	id := a.next
-	a.watchers[id] = f
-	return func() { a.mu.Lock(); defer a.mu.Unlock(); delete(a.watchers, id) }
+	return netip.MustParseAddr("127.0.0.1"), a.ended, nil
 }
 
 func (a *accessPoint) set(on bool) {
 	a.mu.Lock()
-	was := a.on
-	a.on = on
-	var tell []func()
-	for _, f := range a.watchers {
-		tell = append(tell, f)
-	}
-	a.mu.Unlock()
-	if was && !on {
-		for _, f := range tell {
-			go f()
-		}
+	defer a.mu.Unlock()
+	switch {
+	case on && a.ended == nil:
+		a.ended = make(chan struct{})
+	case !on && a.ended != nil:
+		close(a.ended)
+		a.ended = nil
 	}
 }
 

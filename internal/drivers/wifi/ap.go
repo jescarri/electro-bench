@@ -27,6 +27,7 @@ type accessPoint struct {
 	hostapd  *proc.Child
 	dnsmasq  *proc.Child
 	stopping atomic.Bool
+	ended    chan struct{} // closed when this access point ends
 
 	mu       sync.Mutex
 	internet bool
@@ -162,7 +163,7 @@ func (d *Driver) startAP(ctx context.Context, in apIn) (*accessPoint, error) {
 		return nil, err
 	}
 	pi, first, last := d.addresses()
-	ap := &accessPoint{ssid: in.SSID, channel: in.Channel, address: pi, devices: map[string]*device{}}
+	ap := &accessPoint{ssid: in.SSID, channel: in.Channel, address: pi, ended: make(chan struct{}), devices: map[string]*device{}}
 	if err := d.loadFirewall(ctx, d.apRules(ap, false)); err != nil {
 		return nil, err
 	}
