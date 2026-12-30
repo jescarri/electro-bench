@@ -59,6 +59,8 @@ This repo follows the AI-native SDLC in `sdlc/PROCESS.md`: one artifact and one 
 - `gh pr edit` fails here with a "Projects (classic)" error and changes nothing. Use `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -F body=@<file>`.
 - A ticket added to a branch that is already open gets its own verifier and all three review axes before the PR, like any other ticket. Ticket 18 of `0001-esp32-jig`
   was merged with a code review only.
+- Code that changes after a review is reviewed again before the PR: a code review of those commits, and a security review too when they touch secrets, tokens,
+  the network or the install. #33 skipped both for its last commits, #37 the security review.
 - After a change on the bench, a scope reading can be `null` or still the old one. Wait for a new trace, and never judge from such a reading.
 
 <!-- /sdlc-retro adds a line here when an agent makes the same mistake twice. Keep this file under a page. -->

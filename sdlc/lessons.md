@@ -2,6 +2,25 @@
 
 Post-mortems and retro findings, newest first. Each entry: date, work item or incident, what happened, what changed (AGENTS.md line, check, REVIEW.md rule, eval).
 
+## 2026-12-30, retro of 0003-review-leftovers
+
+Decided with Jesus one by one.
+
+Changed:
+
+- **The last fixes were not seen by the security review**, in #33 and again in #37. Those of #37 changed the install's network rollback, the WiFi internet switch and secret headers. A
+  second code review then found a secret `Host` header that went along with a redirect to another device. `AGENTS.md` line.
+- **`deploy/check-pi.sh` broke a test filter with a `|`**, on 2026-12-21 and 2026-12-30: the Pi's shell read it. The script now quotes each flag, and `test/scripts/check_pi_test.py`
+  checks it in `make check`.
+- **The fixes of `sdlc/bin/status` never reached the ai-sdlc harness**, although the retro of 0002 and the release note of 0003 said that they had to. They are now in its merge request `ai/ai-sdlc!2`,
+  which is still to be merged.
+
+Not changed:
+
+- The deploy command that Claude gave with a `!` in front, while Jesus was in `!` mode already: rejected, too small.
+- Flaky tests: some new ones failed now and then during the build and were fixed there. On `main`, all Go tests passed 5 of 5 times on 2026-12-30.
+- The `serial.wait` that split a line: the verifier found it, before the PR.
+
 ## 2026-12-29, retro of 0001-esp32-jig
 
 Decided with Jesus one by one.

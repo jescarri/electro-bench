@@ -14,5 +14,6 @@ dir=$(ssh "$pi" mktemp -d)
 trap 'ssh "$pi" "sudo rm -rf $dir"' EXIT
 scp -q bin/arm64/pi.test "$pi:$dir/"
 scp -q bin/testfw-*.tar "$pi:$dir/"
+# @Q quotes each flag for the Pi's shell, which would otherwise read the | of a filter.
 # shellcheck disable=SC2029 # the folder and flags are meant to expand here
-ssh "$pi" "cd $dir && sudo ./pi.test -test.v -test.timeout 20m $*"
+ssh "$pi" "cd $dir && sudo ./pi.test -test.v -test.timeout 20m ${*@Q}"
