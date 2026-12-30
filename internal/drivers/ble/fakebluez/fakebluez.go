@@ -97,6 +97,36 @@ type BlueZ struct {
 	links       []Link
 	loseListing dbus.ObjectPath // the device that is lost when the objects are listed next
 	connects    int
+	slow        time.Duration // how long Disconnect takes
+	calls       []Call
+	ends        map[dbus.ObjectPath]chan struct{} // closed to end a Connect that blocks
+	stopped     chan struct{}                     // closed when this bluetoothd stops
+}
+
+// Call is a call of Connect or Disconnect by the jig.
+type Call struct {
+	Method string
+	At     time.Time
+}
+
+// Calls lists the jig's calls of Connect and Disconnect, in order.
+func (b *BlueZ) Calls() []Call {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.calls)
+}
+
+// SlowDisconnects makes Disconnect take this long. The device stays connected until then, as with a board that does not answer.
+func (b *BlueZ) SlowDisconnects(d time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.slow = d
+}
+
+// Linked says whether a peripheral has a link.
+func (b *BlueZ) Linked(address string) bool {
+	on, _ := b.get(DevicePath(address), iDevice, "Connected").(bool)
+	return on
 }
 
 // Link is how a connection of the jig to a peripheral goes.
@@ -116,6 +146,8 @@ const (
 	DropsListing
 	// Refused is no link at all: BlueZ refuses to connect, as with the adapter off.
 	Refused
+	// Blocks is no link for as long as the jig waits: Connect returns when the jig calls Disconnect, or never when BlueZ stops.
+	Blocks
 )
 
 // NextLinks sets how the next connections to a peripheral go, in order; those after them hold.
@@ -208,16 +240,11 @@ func (b *BlueZ) connect() error {
 	if err != nil {
 		return err
 	}
-	reply, err := conn.RequestName("org.bluez", dbus.NameFlagDoNotQueue)
-	if err != nil {
-		return fmt.Errorf("org.bluez: %w", err)
-	}
-	if reply != dbus.RequestNameReplyPrimaryOwner {
-		return fmt.Errorf("org.bluez is taken: %v", reply)
-	}
 	b.mu.Lock()
 	b.conn = conn
 	b.objects = map[dbus.ObjectPath]*object{}
+	b.ends = map[dbus.ObjectPath]chan struct{}{}
+	b.stopped = make(chan struct{})
 	b.powered = !b.opts.Blocked
 	b.mu.Unlock()
 	if err := conn.Export(root{b}, "/", iObjects); err != nil {
@@ -244,6 +271,14 @@ func (b *BlueZ) connect() error {
 	ch := make(chan *dbus.Signal, 100)
 	conn.Signal(ch)
 	go b.signals(ch)
+	// The name comes last: godbus may not export an object while it answers calls to it, and a jig calls as soon as BlueZ is back.
+	reply, err := conn.RequestName("org.bluez", dbus.NameFlagDoNotQueue)
+	if err != nil {
+		return fmt.Errorf("org.bluez: %w", err)
+	}
+	if reply != dbus.RequestNameReplyPrimaryOwner {
+		return fmt.Errorf("org.bluez is taken: %v", reply)
+	}
 	return nil
 }
 
@@ -251,6 +286,9 @@ func (b *BlueZ) connect() error {
 func (b *BlueZ) Stop() {
 	b.mu.Lock()
 	conn := b.conn
+	if b.conn != nil {
+		close(b.stopped)
+	}
 	b.conn = nil
 	b.app, b.adv = nil, nil
 	b.mu.Unlock()
@@ -324,7 +362,7 @@ func (b *BlueZ) set(path dbus.ObjectPath, iface, name string, v any) {
 		o.props[iface][name] = dbus.MakeVariant(v)
 	}
 	b.mu.Unlock()
-	if o != nil {
+	if o != nil && conn != nil {
 		_ = conn.Emit(path, iProps+".PropertiesChanged", iface, map[string]dbus.Variant{name: dbus.MakeVariant(v)}, []string{})
 	}
 }
@@ -738,6 +776,7 @@ func (d device) Connect() *dbus.Error {
 	p := d.b.peripherals[strings.ToUpper(address)]
 	link := Holds
 	d.b.connects++
+	d.b.calls = append(d.b.calls, Call{"Connect", time.Now()})
 	if len(d.b.links) > 0 {
 		link, d.b.links = d.b.links[0], d.b.links[1:]
 	}
@@ -750,6 +789,18 @@ func (d device) Connect() *dbus.Error {
 	}
 	if link == Refused {
 		return dbus.NewError("org.bluez.Error.NotReady", []any{"Resource Not Ready"})
+	}
+	if link == Blocks {
+		end := make(chan struct{})
+		d.b.mu.Lock()
+		d.b.ends[d.path] = end
+		stopped := d.b.stopped
+		d.b.mu.Unlock()
+		select {
+		case <-end:
+		case <-stopped:
+		}
+		return dbus.NewError("org.bluez.Error.Failed", []any{"le-connection-abort-by-local"})
 	}
 	d.b.set(d.path, iDevice, "Connected", true)
 	switch link {
@@ -792,9 +843,20 @@ func (d device) Connect() *dbus.Error {
 }
 
 func (d device) Disconnect() *dbus.Error {
+	d.b.mu.Lock()
+	d.b.calls = append(d.b.calls, Call{"Disconnect", time.Now()})
+	slow, end := d.b.slow, d.b.ends[d.path]
+	delete(d.b.ends, d.path)
+	d.b.mu.Unlock()
+	if end != nil {
+		time.Sleep(slow)
+		close(end)
+		return nil
+	}
 	if c, _ := d.b.get(d.path, iDevice, "Connected").(bool); !c {
 		return dbus.NewError("org.bluez.Error.NotConnected", []any{"Not Connected"})
 	}
+	time.Sleep(slow)
 	d.b.dropGATT(d.path)
 	d.b.set(d.path, iDevice, "ServicesResolved", false)
 	d.b.set(d.path, iDevice, "Connected", false)
