@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -39,9 +40,9 @@ type session struct {
 type broker struct {
 	child    *proc.Child
 	board    netip.AddrPort
-	agent    netip.AddrPort
-	password string // of the jig's own client
-	id       string // of the jig's own client; the broker's log shows it, but no other client learns it
+	agent    netip.AddrPort // not valid while the agent's side has no address
+	password string         // of the jig's own client
+	id       string         // of the jig's own client; the broker's log shows it, but no other client learns it
 	ctx      context.Context
 	cancel   context.CancelFunc
 	kept     chan struct{} // closed when keep has ended
@@ -126,7 +127,11 @@ func (d *Driver) watch(s *session) {
 		case <-died:
 			d.change.Lock()
 			defer d.change.Unlock()
-			if d.current(s) && s.ctx.Err() == nil {
+			switch {
+			case !d.current(s): // whoever ended it stopped the broker
+			case errors.Is(context.Cause(s.ctx), errNoAP): // both at about the same time
+				d.stop("access_point_ended")
+			case s.ctx.Err() == nil:
 				d.failed(s, "failed", core.Fail("mqtt_failed", "mosquitto ended by itself: %s", b.child.Why()))
 			}
 			return
@@ -167,12 +172,15 @@ func (d *Driver) followAddress(s *session, b *broker) bool {
 	if err != nil || net.ParseIP(host) != nil {
 		return true
 	}
-	ips, err := d.opts.Addresses(host)
-	if err != nil {
-		ips = nil
+	look := func(old net.IP) net.IP {
+		ips, err := d.opts.Addresses(host)
+		if err != nil {
+			return nil
+		}
+		return listen.Next(ips, old)
 	}
 	old := net.IP(b.agent.Addr().AsSlice())
-	next := listen.Next(ips, old)
+	next := look(old)
 	d.mu.Lock()
 	s.unreachable = next == nil
 	d.mu.Unlock()
@@ -189,10 +197,29 @@ func (d *Driver) followAddress(s *session, b *broker) bool {
 	s.broker = nil
 	d.mu.Unlock()
 	b.stop()
-	why := fmt.Sprintf("%s has a new address, %s instead of %s", host, next, old)
-	fresh, err := d.startBroker(s.ctx, s)
+	was := "none"
+	if old != nil {
+		was = old.String()
+	}
+	var why string
+	var fresh *broker
+	for {
+		why = fmt.Sprintf("%s has a new address, %s instead of %s", host, next, was)
+		if next == nil {
+			why = fmt.Sprintf("%s got a new address and lost it again, so it has no address now; the broker runs for the board only", host)
+		}
+		if fresh, err = d.startBroker(s.ctx, s, d.agentAt(next)); err == nil || s.ctx.Err() != nil {
+			break
+		}
+		// The address may have gone meanwhile. The board gets its broker back all the same.
+		now := look(next)
+		if now.Equal(next) {
+			break
+		}
+		next = now
+	}
 	d.mu.Lock()
-	s.broker = fresh // also when it failed, so that stop finds none
+	s.broker, s.unreachable = fresh, next == nil // the broker also when it failed, so that stop finds none
 	d.mu.Unlock()
 	switch {
 	case s.ctx.Err() != nil:
@@ -201,20 +228,34 @@ func (d *Driver) followAddress(s *session, b *broker) bool {
 		d.failed(s, "restart_failed", core.Fail("mqtt_failed", "%s, and the broker did not start again there: %v", why, err))
 		return false
 	}
-	d.event("restarted", map[string]any{"reason": why, "agent": fresh.agent.String(),
-		"note": "All clients were disconnected, and retained messages and sessions are lost."})
+	data := map[string]any{"reason": why, "note": "All clients were disconnected, and retained messages and sessions are lost."}
+	if fresh.agent.IsValid() {
+		data["agent"] = fresh.agent.String()
+	}
+	d.event("restarted", data)
 	return true
 }
 
-// startBroker starts mosquitto for a session, and the jig's own client. It ends early when ctx or the session does.
-func (d *Driver) startBroker(ctx context.Context, s *session) (started *broker, err error) {
+// agentAt is the agent's side on an address of its interface; not valid without one.
+func (d *Driver) agentAt(ip net.IP) netip.AddrPort {
+	at, err := resolve(d.opts.AgentListen, func(string) ([]net.IP, error) {
+		if ip == nil {
+			return nil, nil
+		}
+		return []net.IP{ip}, nil
+	})
+	if err != nil {
+		return netip.AddrPort{}
+	}
+	return at
+}
+
+// startBroker starts mosquitto for a session, and the jig's own client. Without a valid agent address there is no agent's side.
+// It ends early when ctx or the session does.
+func (d *Driver) startBroker(ctx context.Context, s *session, agent netip.AddrPort) (started *broker, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(s.ctx, cancel)()
-	agent, err := resolve(d.opts.AgentListen, d.opts.Addresses)
-	if err != nil {
-		return nil, fmt.Errorf("the agent's side %s: %w", d.opts.AgentListen, err)
-	}
 	if err := os.MkdirAll(d.opts.Dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -243,6 +284,9 @@ func (d *Driver) startBroker(ctx context.Context, s *session) (started *broker, 
 		}
 	}
 	conf := filepath.Join(d.opts.Dir, "mosquitto.conf")
+	if !agent.IsValid() {
+		listeners = slices.DeleteFunc(listeners, func(l listener) bool { return l.name == "agent" })
+	}
 	if err := os.WriteFile(conf, []byte(config(listeners, os.Geteuid() == 0)), 0o600); err != nil {
 		return nil, err
 	}
@@ -278,10 +322,12 @@ func (b *broker) connected() bool {
 	return b.client.IsConnectionOpen()
 }
 
-const clientLimit = 3 * time.Second // for each step of connecting the jig's own client
+const clientLimit = 3 * time.Second // for connecting the jig's own client, with its subscription
 
 // connect connects the jig's own client and subscribes to everything. lost gets the reason when the connection breaks.
 func (d *Driver) connect(ctx context.Context, b *broker) (client paho.Client, lost <-chan error, err error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, clientLimit, fmt.Errorf("no answer from the broker within %s", clientLimit))
+	defer cancel()
 	broken := make(chan error, 1)
 	client = paho.NewClient(paho.NewClientOptions().AddBroker("tcp://" + d.opts.Internal).SetClientID(b.id).
 		SetUsername(internalUser).SetPassword(b.password).SetCleanSession(true).
@@ -354,7 +400,7 @@ func wait(ctx context.Context, t paho.Token, limit time.Duration) error {
 	case <-t.Done():
 		return t.Error()
 	case <-ctx.Done():
-		return ctx.Err()
+		return context.Cause(ctx)
 	case <-timer.C:
 		return fmt.Errorf("no answer from the broker within %s", limit)
 	}

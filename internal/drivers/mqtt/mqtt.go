@@ -128,6 +128,9 @@ func (d *Driver) Health(context.Context) core.Health {
 	now := d.state()
 	detail := map[string]any{"running": now.broker != nil}
 	reason := now.trouble
+	if now.starting() {
+		reason = "The broker is starting, such as again for a new address."
+	}
 	if now.broker != nil {
 		up := now.broker.connected()
 		detail["jig_client_connected"], detail["agent_reachable"] = up, !now.unreachable
@@ -213,7 +216,13 @@ func (d *Driver) start(ctx context.Context, _ *core.Call, in startIn) (startOut,
 	d.mu.Lock()
 	d.session = s
 	d.mu.Unlock()
-	b, err := d.startBroker(ctx, s)
+	var b *broker
+	agent, err := resolve(d.opts.AgentListen, d.opts.Addresses)
+	if err != nil {
+		err = fmt.Errorf("the agent's side %s: %w", d.opts.AgentListen, err)
+	} else {
+		b, err = d.startBroker(ctx, s, agent)
+	}
 	select {
 	case <-ended:
 		err = errNoAP
@@ -325,21 +334,30 @@ func (d *Driver) state() state {
 	return s
 }
 
+// starting says whether there is a session whose broker does not run yet, or not again.
+func (s state) starting() bool { return s.session != nil && s.broker == nil }
+
 const lostClient = "The jig's own MQTT client has lost the broker, so the timeline misses messages; it connects again by itself."
 
 func (d *Driver) running() (*broker, error) {
 	now := d.state()
+	return now.broker, now.stopped()
+}
+
+// stopped is the error of what needs a broker, when there is none.
+func (s state) stopped() error {
 	switch {
-	case now.session == nil:
-		return nil, core.Refuse("mqtt_stopped", false, "The broker does not run; start it with mqtt.start.")
-	case now.broker == nil:
-		return nil, core.Fail("mqtt_restarting", "The broker is starting; try again in a moment.")
+	case s.session == nil:
+		return core.Refuse("mqtt_stopped", false, "The broker does not run; start it with mqtt.start.")
+	case s.broker == nil:
+		return core.Fail("mqtt_restarting", "The broker is starting; try again in a moment.")
 	}
-	return now.broker, nil
+	return nil
 }
 
 type statusOut struct {
 	Running   bool         `json:"running"`
+	Starting  bool         `json:"starting,omitempty" jsonschema:"true while the broker starts, such as again for a new Ethernet address; every client then has to connect again"`
 	Board     string       `json:"board,omitempty"`
 	Agent     string       `json:"agent,omitempty"`
 	BoardUser string       `json:"board_user,omitempty"`
@@ -353,12 +371,15 @@ type statusOut struct {
 func (d *Driver) status(context.Context, *core.Call, struct{}) (statusOut, error) {
 	now := d.state()
 	b := now.broker
-	out := statusOut{LastError: now.lastError}
+	out := statusOut{LastError: now.lastError, Starting: now.starting()}
 	if b == nil {
 		return out, nil
 	}
 	in := now.session.in
-	out.Running, out.Board, out.Agent, out.BoardUser, out.AgentUser = true, b.board.String(), b.agent.String(), in.BoardUser, in.AgentUser
+	out.Running, out.Board, out.BoardUser, out.AgentUser = true, b.board.String(), in.BoardUser, in.AgentUser
+	if b.agent.IsValid() {
+		out.Agent = b.agent.String()
+	}
 	up, reachable := b.connected(), !now.unreachable
 	out.Connected, out.Reachable = &up, &reachable
 	b.mu.Lock()
@@ -447,17 +468,19 @@ func (d *Driver) subscribe(ctx context.Context, _ *core.Call, in subscribeIn, em
 	}
 	sub := subscriber{messages: make(chan message, 1000), end: make(chan *core.Error, 1)}
 	d.mu.Lock()
-	s := d.session
-	running := s != nil && s.broker != nil
-	if running {
+	now := state{session: d.session}
+	if d.session != nil {
+		now.broker = d.session.broker
+	}
+	s, stopped := now.session, now.stopped() // from one look, so that a broker that is ready a moment later is no success
+	if stopped == nil {
 		d.nextSub++
 		d.subs[d.nextSub] = sub
 	}
 	id := d.nextSub
 	d.mu.Unlock()
-	if !running {
-		_, err := d.running()
-		return err
+	if stopped != nil {
+		return stopped
 	}
 	defer func() {
 		d.mu.Lock()
