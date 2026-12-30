@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -124,13 +125,22 @@ var (
 	hostValue   = regexp.MustCompile(`^[A-Za-z0-9!$%&'()*+,;=:._~\[\]-]*$`)
 )
 
+// validHost says whether a value is a host with or without a port, or empty.
+func validHost(value string) bool {
+	if !hostValue.MatchString(value) || (strings.Count(value, ":") > 1 && !strings.HasPrefix(value, "[")) {
+		return false
+	}
+	u, err := url.Parse("http://" + value + "/")
+	return err == nil && checkPort(u.Port()) == nil
+}
+
 // checkHeader refuses a header that cannot be sent. It does not repeat the value, which may be a secret.
 func checkHeader(name, value string) error {
 	if !headerName.MatchString(name) {
 		return core.BadInput("%q is not a valid header name.", name)
 	}
-	if !headerValue.MatchString(value) || (strings.EqualFold(name, "Host") && !hostValue.MatchString(value)) {
-		return core.BadInput("The value of the header %s has characters that cannot be sent.", http.CanonicalHeaderKey(name))
+	if !headerValue.MatchString(value) || (strings.EqualFold(name, "Host") && !validHost(value)) {
+		return core.BadInput("The value of the header %s cannot be sent.", http.CanonicalHeaderKey(name))
 	}
 	return nil
 }
