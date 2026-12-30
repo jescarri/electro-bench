@@ -716,3 +716,25 @@ func TestTheJigsClientTriesAgainWithinFiveSeconds(t *testing.T) {
 		last = now
 	}
 }
+
+// The address goes while mosquitto starts, and is back before the jig looks again.
+func TestARestartThatFailsOnceIsTriedAgain(t *testing.T) {
+	dir := t.TempDir()
+	fail, program := filepath.Join(dir, "fail"), filepath.Join(dir, "once.sh")
+	script := fmt.Sprintf("#!/bin/sh\nif rm %s 2>/dev/null; then echo 'Error: Cannot assign requested address'; exit 1; fi\nexec %s \"$@\"\n", fail, mosquitto(t))
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, e := startOnEth(t, func(o *mqtt.Options) { o.Mosquitto = program })
+	if err := os.WriteFile(fail, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.set("127.0.0.2")
+	waitEvent(b.Jig, "restarted", func(ev event) bool { return ev.Data["agent"] == b.agentAt("127.0.0.2") })
+	if _, err := connect(t, b.board, "board", "board-secret-1", nil); err != nil {
+		t.Errorf("the board: %v", err)
+	}
+	if n := len(events(b, "restart_failed")); n != 0 {
+		t.Errorf("%d failed restarts", n)
+	}
+}

@@ -152,10 +152,14 @@ func TestARedirectToAnotherDeviceDoesNotCarrySecrets(t *testing.T) {
 		_, _ = io.WriteString(w, r.Header.Get("X-Key")+"|"+r.Header.Get("X-Plain"))
 	}
 	other := serve(t, "127.0.0.10", tell)
+	named := serve(t, "127.0.0.10", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, r.Host) })
 	first := serve(t, "127.0.0.9", func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/other":
 			http.Redirect(w, r, other.URL, http.StatusFound)
+		case "/named": // without a scheme, Go keeps the Host of the first request
+			w.Header().Set("Location", strings.TrimPrefix(named.URL, "http:"))
+			w.WriteHeader(http.StatusFound)
 		case "/same":
 			http.Redirect(w, r, "/", http.StatusFound)
 		case "/loop":
@@ -170,6 +174,11 @@ func TestARedirectToAnotherDeviceDoesNotCarrySecrets(t *testing.T) {
 		if a.Body != want {
 			t.Errorf("%s: the device got %q, want %q", path, a.Body, want)
 		}
+	}
+	var a headerAnswer
+	j.Observe("wifi.http", `{"url":"`+first.URL+`/named","secret_headers":{"host":"private-name"}}`, &a)
+	if want := strings.TrimPrefix(named.URL, "http://"); a.Body != want {
+		t.Errorf("the other device got the Host %q, want %q", a.Body, want)
 	}
 	if r := j.Op("wifi.http", `{"url":"`+first.URL+`/loop"}`); !strings.Contains(r.Body, "redirect") {
 		t.Errorf("a loop: %s", r.Body)

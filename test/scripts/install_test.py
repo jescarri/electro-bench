@@ -54,7 +54,8 @@ case $1 in
     sed -i '/pid=100,/d' "$S/listeners"
     for p in $ports; do echo "LISTEN 0 4096 192.168.2.97:$p 0.0.0.0:* users:((\\"jigd\\",pid=100,fd=9))" >>"$S/listeners"; done ;;
 esac""",
-    "systemd-run": """: >"$S/active-jig-net-rollback.timer" """,
+    "systemd-run": """[ ! -e "$S/no-countdown" ] || { echo "systemd-run failed" >&2; exit 1; }
+: >"$S/active-jig-net-rollback.timer" """,
     "nmcli": """case "$*" in
   "radio wifi") cat "$S/radio" ;;
   "radio wifi on") echo enabled >"$S/radio" ;;
@@ -242,6 +243,16 @@ class Install(unittest.TestCase):
         self.assertEqual(self.log().count("\nsystemd-run "), 2)  # 90 seconds from the second install on
         saved = self.pi / "var/lib/jig-install/90-jig.conf.before"
         self.assertEqual(saved.read_text(), "before\n")  # what is restored is still from before the first
+
+    def test_a_countdown_that_cannot_start_again_undoes_the_change(self):
+        self.nm.write_text("before\n")
+        self.state("reload-fails")
+        self.fails("undoes its network change")
+        (self.s / "reload-fails").unlink()
+        self.state("no-countdown")
+        self.fails("systemd-run failed", "install: failed")
+        self.assertEqual(self.nm.read_text(), "before\n")
+        self.assertNotIn("the jig runs on", self.out)
 
     def test_a_change_that_was_undone_is_not_confirmed(self):
         self.state("undone-before-confirm")
