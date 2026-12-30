@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/jescarri/electro-bench/internal/listen"
 )
 
 // passwordLine is one line of a mosquitto password file: the user and a PBKDF2-SHA512 hash of the password, in the
@@ -57,7 +59,7 @@ var (
 )
 
 // resolve turns an address such as eth0:1883 into the interface's IPv4 address and the port.
-func resolve(address string) (netip.AddrPort, error) {
+func resolve(address string, addresses func(string) ([]net.IP, error)) (netip.AddrPort, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return netip.AddrPort{}, err
@@ -69,22 +71,15 @@ func resolve(address string) (netip.AddrPort, error) {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return netip.AddrPortFrom(ip, uint16(p)), nil
 	}
-	i, err := net.InterfaceByName(host)
+	ips, err := addresses(host)
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
-	addrs, err := i.Addrs()
-	if err != nil {
-		return netip.AddrPort{}, err
+	ip, ok := netip.AddrFromSlice(listen.Next(ips, nil).To4())
+	if !ok {
+		return netip.AddrPort{}, fmt.Errorf("%s has no IPv4 address", host)
 	}
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok {
-			if ip, ok := netip.AddrFromSlice(n.IP.To4()); ok {
-				return netip.AddrPortFrom(ip, uint16(p)), nil
-			}
-		}
-	}
-	return netip.AddrPort{}, fmt.Errorf("%s has no IPv4 address", host)
+	return netip.AddrPortFrom(ip, uint16(p)), nil
 }
 
 // matches reports whether a topic matches a filter with + and # wildcards.

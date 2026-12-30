@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -25,6 +26,7 @@ import (
 	paho "github.com/eclipse/paho.mqtt.golang"
 
 	"github.com/jescarri/electro-bench/internal/core"
+	"github.com/jescarri/electro-bench/internal/listen"
 	"github.com/jescarri/electro-bench/internal/proc"
 )
 
@@ -39,6 +41,11 @@ type Options struct {
 	AgentListen  string // the agent's side, such as eth0:1883; the host may be an interface name
 	InternalPort int    // on 127.0.0.1, for the jig's own client; default 18830
 	Log          *slog.Logger
+	// Internal is the address that the jig's own client connects to; default 127.0.0.1 with InternalPort.
+	Internal string
+	// Addresses lists the IPv4 addresses of the interface in AgentListen; default those of the Pi. Poll is how often to look.
+	Addresses func(name string) ([]net.IP, error)
+	Poll      time.Duration
 }
 
 // Driver implements core.Driver.
@@ -100,6 +107,15 @@ func New(opts Options) *Driver {
 	}
 	if opts.InternalPort == 0 {
 		opts.InternalPort = 18830
+	}
+	if opts.Internal == "" {
+		opts.Internal = fmt.Sprintf("127.0.0.1:%d", opts.InternalPort)
+	}
+	if opts.Addresses == nil {
+		opts.Addresses = listen.Addresses
+	}
+	if opts.Poll == 0 {
+		opts.Poll = listen.Poll
 	}
 	if opts.Log == nil {
 		opts.Log = slog.Default()
@@ -242,7 +258,7 @@ func (d *Driver) start(ctx context.Context, _ *core.Call, in startIn) (startOut,
 }
 
 func (d *Driver) startBroker(ctx context.Context, apAddr netip.Addr, in startIn) (*broker, error) {
-	agent, err := resolve(d.opts.AgentListen)
+	agent, err := resolve(d.opts.AgentListen, d.opts.Addresses)
 	if err != nil {
 		return nil, fmt.Errorf("the agent's side %s: %w", d.opts.AgentListen, err)
 	}
@@ -280,7 +296,7 @@ func (d *Driver) startBroker(ctx context.Context, apAddr netip.Addr, in startIn)
 	if err := b.child.Wait(ctx, 10*time.Second); err != nil {
 		return nil, err
 	}
-	b.client = paho.NewClient(paho.NewClientOptions().AddBroker("tcp://" + internal.String()).SetClientID(internalUser).
+	b.client = paho.NewClient(paho.NewClientOptions().AddBroker("tcp://" + d.opts.Internal).SetClientID(internalUser).
 		SetUsername(internalUser).SetPassword(internalPassword).SetCleanSession(true).SetAutoReconnect(false).
 		SetConnectTimeout(5 * time.Second).SetOrderMatters(true))
 	if err := wait(b.client.Connect()); err != nil {
