@@ -127,11 +127,14 @@ var (
 
 // validHost says whether a value is a host with or without a port, or empty.
 func validHost(value string) bool {
-	if !hostValue.MatchString(value) || (strings.Count(value, ":") > 1 && !strings.HasPrefix(value, "[")) {
+	if value == "" {
+		return true
+	}
+	if !hostValue.MatchString(value) || (!strings.HasPrefix(value, "[") && (strings.Count(value, ":") > 1 || strings.ContainsAny(value, "[]"))) {
 		return false
 	}
 	u, err := url.Parse("http://" + value + "/")
-	return err == nil && checkPort(u.Port()) == nil
+	return err == nil && u.Hostname() != "" && checkPort(u.Port()) == nil
 }
 
 // checkHeader refuses a header that cannot be sent. It does not repeat the value, which may be a secret.
