@@ -10,6 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 JIG = r"""#!/bin/sh
+case "$*" in *"--input -"*) cat >/dev/null ;; esac
 case "$1 $2" in
   "hold take") echo '{"observed":{"run":"run-1"}}' ;;
   "board status") echo '{"observed":{"chip":"esp32"}}' ;;
