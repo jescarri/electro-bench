@@ -30,6 +30,7 @@ type chunk struct {
 	run   core.RunRef   // the run that it arrived in
 	last  bool          // with flush: nothing more will come for this run
 	flush chan struct{} // closed when everything before it is recorded; no data
+	keep  bool          // with flush: a line that has not ended stays as it is
 	end   bool          // the recorder ends here; no data
 }
 
@@ -154,7 +155,7 @@ func (r *recorder) read(pos int64, p []byte) (int, error) {
 func (r *recorder) hidden(parts []int64, secrets []string) (texts []string, ok bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_ = r.flush(ctx, false) // so that the masker knows where the last run ended
+	_ = r.sync(ctx, chunk{keep: true}) // so that the masker knows where the last run ended
 	r.masking.Lock()
 	defer r.masking.Unlock()
 	reach := int64(r.mask.Reach(secrets))
@@ -236,7 +237,9 @@ func (r *recorder) save() {
 			return
 		}
 		if c.flush != nil {
-			emit(false, c.last)
+			if !c.keep {
+				emit(false, c.last)
+			}
 			close(c.flush)
 			continue
 		}
@@ -288,10 +291,13 @@ func (r *recorder) addSegment(s segment) {
 }
 
 // flush waits until everything received so far is in the run's record. last says that the run ends here.
-func (r *recorder) flush(ctx context.Context, last bool) error {
+func (r *recorder) flush(ctx context.Context, last bool) error { return r.sync(ctx, chunk{last: last}) }
+
+func (r *recorder) sync(ctx context.Context, c chunk) error {
 	done := make(chan struct{})
+	c.flush = done
 	select {
-	case r.queue <- chunk{flush: done, last: last}:
+	case r.queue <- c:
 	case <-r.done:
 		return errStopped
 	case <-ctx.Done():
