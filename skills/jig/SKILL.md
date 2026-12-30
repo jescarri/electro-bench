@@ -93,7 +93,8 @@ Each feature has its operations in `jig reference`. In short:
   timeline has `restarted` with the reason, so do not look for a fault in the firmware. After `jig_client_back`, messages from the gap may be missing there.
 - **Bluetooth LE** (`jig ble ...`): be a device for the board from a JSON profile (`device-start --profile @profile.json`), or connect to
   the board as a client (`scan`, `connect`, `read`, `write`, `subscribe`, `wait`). `connect` tries
-  again by itself when a link drops, until its time limit; `attempts` says how many links it took. Not on an ESP8266: it has no Bluetooth.
+  again by itself when a link drops, until its time limit; `attempts` says how many it took, also in an error, whose
+  `phase` says how far the last one got: `scanning`, `connecting` or `reading the services`. Not on an ESP8266: it has no Bluetooth.
 - **GPIO** (`jig gpio ...`): press a button, simulate a digital sensor, read an output. `jig gpio status` lists the lines wired to this
   board by name; no other pin can be used, and an `input` is only read. States are `active` and `inactive`: which level that is stands in
   the status, so a button that is active low is still pressed with `active`.

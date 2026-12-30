@@ -349,7 +349,7 @@ type servicesOut struct {
 
 type connectOut struct {
 	servicesOut
-	Attempts int `json:"attempts" jsonschema:"links it took; each that dropped before is on the timeline as link_dropped"`
+	Attempts int `json:"attempts" jsonschema:"links it took; each that dropped before is on the timeline as link_dropped. An error has it in its details, with the phase that the last attempt was in"`
 }
 
 func (d *Driver) connect(ctx context.Context, _ *core.Call, in connectIn) (connectOut, error) {
@@ -389,59 +389,104 @@ func (d *Driver) connect(ctx context.Context, _ *core.Call, in connectIn) (conne
 	if err != nil {
 		return connectOut{}, err
 	}
+	d.mu.Lock()
+	gone := d.gone
+	d.mu.Unlock()
 	d.scanner.Lock()
 	defer d.scanner.Unlock()
-	limit := time.Duration(in.TimeoutMS) * time.Millisecond
-	within, cancel := context.WithTimeout(ctx, limit)
+	within, cancel := context.WithTimeout(ctx, time.Duration(in.TimeoutMS)*time.Millisecond)
 	defer cancel()
+	go func() { // BlueZ going ends the attempt, also when it is back at once
+		select {
+		case <-gone:
+			cancel()
+		case <-within.Done():
+		}
+	}()
 	c := &client{path: path, chars: map[dbus.ObjectPath]string{}, wake: make(chan struct{}),
 		reading: map[dbus.ObjectPath]int{}, early: map[dbus.ObjectPath][]arrived{}, echoes: map[dbus.ObjectPath][]echo{}}
-	// A new link can be lost before the board has answered on it, so a dropped one is tried again until the time is up.
-	drops, last := 0, dropped("")
-	for {
-		out, err := d.link(within, conn, c)
-		if err == nil {
-			return connectOut{servicesOut: out, Attempts: drops + 1}, nil
-		}
-		if errors.As(err, &last) {
-			drops++
-			d.event("link_dropped", map[string]any{"device": address(path), "attempt": drops, "reason": string(last)})
-			select {
-			case <-within.Done():
-			case <-time.After(linkRest):
-				continue
-			}
-		}
-		d.mu.Lock()
-		if d.client == c {
-			d.client = nil
-		}
-		d.mu.Unlock()
-		if ctx.Err() != nil {
-			return connectOut{}, ctx.Err()
-		}
-		var fault *core.Error
-		if errors.As(err, &fault) { // a fault of the jig or BlueZ, also when it took longer than the time limit
-			return connectOut{}, fault
-		}
-		notSeen := errors.Is(err, errNotSeen)
-		if drops == 0 && notSeen {
-			return connectOut{}, core.Fail("ble_not_found", "No device %s advertised within %d ms.", strings.ToUpper(in.Address), in.TimeoutMS)
-		}
-		reason := "the services were not known in time"
-		if notSeen {
-			reason = "the board was not seen advertising"
-		}
-		if drops > 0 {
-			dropping := fmt.Sprintf("%d dropped, the last with: %s", drops, string(last))
-			if errors.As(err, &last) {
-				reason = dropping
-			} else {
-				reason = dropping + "; after that " + reason
-			}
-		}
-		return connectOut{}, core.Fail("ble_connect_failed", "No link to %s held within %d ms: %s.", address(path), in.TimeoutMS, reason)
+	try := &try{}
+	out, err := d.links(within, conn, c, try)
+	stopped := false
+	select {
+	case <-gone:
+		stopped = true
+	default:
 	}
+	if err == nil && !stopped {
+		return connectOut{servicesOut: out, Attempts: try.attempt}, nil
+	}
+	d.mu.Lock()
+	if d.client == c {
+		d.client = nil
+	}
+	d.mu.Unlock()
+	if ctx.Err() != nil {
+		return connectOut{}, ctx.Err()
+	}
+	return connectOut{}, connectError(in, try, stopped, err).With("attempts", try.attempt).With("phase", string(try.phase))
+}
+
+// phase is what a ble.connect is doing.
+type phase string
+
+const (
+	scanning   phase = "scanning"
+	connecting phase = "connecting"
+	reading    phase = "reading the services"
+)
+
+// try is how far a ble.connect got.
+type try struct {
+	attempt int
+	phase   phase   // of that attempt
+	drops   int     // links that dropped
+	last    dropped // why the last of them did
+}
+
+// links makes links until one holds, ctx ends, or something other than a dropped link goes wrong. A new link can be lost before
+// the board has answered on it, so a dropped one is tried again.
+func (d *Driver) links(ctx context.Context, conn *dbus.Conn, c *client, try *try) (servicesOut, error) {
+	for {
+		try.attempt++
+		out, err := d.link(ctx, conn, c, &try.phase)
+		if !errors.As(err, &try.last) {
+			return out, err
+		}
+		try.drops++
+		d.event("link_dropped", map[string]any{"device": address(c.path), "attempt": try.drops, "reason": string(try.last)})
+		select {
+		case <-ctx.Done():
+		case <-time.After(linkRest):
+		}
+		if ctx.Err() != nil { // no new attempt, also when the rest ended at the same moment
+			return servicesOut{}, err
+		}
+	}
+}
+
+// connectError is the error of a ble.connect that failed for another reason than the end of its run.
+func connectError(in connectIn, try *try, stopped bool, err error) *core.Error {
+	board := strings.ToUpper(in.Address)
+	if stopped {
+		return core.Fail("ble_bluez_stopped", "BlueZ (bluetoothd) stopped on the Pi during the connection to %s, in attempt %d, while %s. If it does not run, start it with systemctl start bluetooth.",
+			board, try.attempt, try.phase)
+	}
+	var fault *core.Error
+	if errors.As(err, &fault) { // a fault of the jig or BlueZ, also when it took longer than the time limit
+		return fault
+	}
+	where := fmt.Sprintf("the time ran out in attempt %d, while %s", try.attempt, try.phase)
+	if errors.Is(err, errNotSeen) {
+		if try.drops == 0 {
+			return core.Fail("ble_not_found", "No device %s advertised within %d ms: %s.", board, in.TimeoutMS, where)
+		}
+		where += "; the board was not seen advertising again"
+	}
+	if try.drops > 0 {
+		where = fmt.Sprintf("%d dropped, the last with: %s; %s", try.drops, string(try.last), where)
+	}
+	return core.Fail("ble_connect_failed", "No link to %s held within %d ms: %s.", board, in.TimeoutMS, where)
 }
 
 // linkRest is the pause after a dropped link, before the next try.
@@ -455,7 +500,9 @@ func (r dropped) Error() string { return "the link dropped: " + string(r) }
 var errNotSeen = errors.New("the board was not seen advertising")
 
 // link finds the board and makes one connection to it, for ble.connect, until ctx ends. A lost link is a dropped error.
-func (d *Driver) link(ctx context.Context, conn *dbus.Conn, c *client) (out servicesOut, err error) {
+// It keeps at up to date.
+func (d *Driver) link(ctx context.Context, conn *dbus.Conn, c *client, at *phase) (out servicesOut, err error) {
+	*at = scanning
 	// What BlueZ remembers of the board, its services included, may be from other firmware.
 	if err := d.forget(conn, c.path); err != nil {
 		return servicesOut{}, err
@@ -475,6 +522,7 @@ func (d *Driver) link(ctx context.Context, conn *dbus.Conn, c *client) (out serv
 			_ = call(conn, c.path, iDevice+".Disconnect").Err
 		}
 	}()
+	*at = connecting
 	if err := conn.Object(bluez, c.path).CallWithContext(ctx, iDevice+".Connect", dbus.FlagNoAutoStart).Err; err != nil {
 		if ctx.Err() != nil {
 			return servicesOut{}, ctx.Err()
@@ -489,6 +537,7 @@ func (d *Driver) link(ctx context.Context, conn *dbus.Conn, c *client) (out serv
 		}
 		return servicesOut{}, core.Fail("ble_connect_failed", "The jig could not connect to %s: %s", address(c.path), reason)
 	}
+	*at = reading
 	for {
 		dev, err := deviceState(conn, c.path)
 		switch {

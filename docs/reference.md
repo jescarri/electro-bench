@@ -92,7 +92,7 @@ Observed:
 | Field | Type | | Description |
 | --- | --- | --- | --- |
 | `address` | string |  |  |
-| `attempts` | integer |  | links it took; each that dropped before is on the timeline as link_dropped |
+| `attempts` | integer |  | links it took; each that dropped before is on the timeline as link_dropped. An error has it in its details, with the phase that the last attempt was in |
 | `services` | list |  |  |
 | `services[].characteristics` | list |  |  |
 | `services[].characteristics[].flags` | list of string |  | what the board allows, such as read, write, write-without-response, notify, indicate |
