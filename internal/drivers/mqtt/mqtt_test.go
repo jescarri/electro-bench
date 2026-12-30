@@ -135,6 +135,11 @@ type bench struct {
 // startBench runs the service with the broker driver and a fake access point, and takes the jig.
 func startBench(t *testing.T) *bench {
 	t.Helper()
+	return startBenchWith(t, nil)
+}
+
+func startBenchWith(t *testing.T, change func(*mqtt.Options)) *bench {
+	t.Helper()
 	// In a folder of its own name, which the AppArmor rule names (see confined).
 	dir, err := os.MkdirTemp("", "jig-mqtt-")
 	if err != nil {
@@ -147,6 +152,9 @@ func startBench(t *testing.T) *bench {
 	confined(t, program)
 	opts := mqtt.Options{Mosquitto: program, Dir: filepath.Join(dir, "mqtt"), BoardPort: bp, AgentListen: fmt.Sprintf("127.0.0.1:%d", ap),
 		InternalPort: freePort(t), Log: slog.New(slog.NewTextHandler(log, nil))}
+	if change != nil {
+		change(&opts)
+	}
 	j := jigtest.Start(t, core.Options{Log: opts.Log}, &accessPoint{}, mqtt.New(opts))
 	return &bench{Jig: j.Take(), dir: opts.Dir, board: fmt.Sprintf("127.0.0.1:%d", bp), agent: fmt.Sprintf("127.0.0.1:%d", ap), log: log}
 }
@@ -440,6 +448,14 @@ func TestPasswordsStayOutOfArgumentsLogsAndRecords(t *testing.T) {
 // brokerPID finds the mosquitto that uses a configuration folder.
 func brokerPID(t *testing.T, dir string) int {
 	t.Helper()
+	if pid := findBroker(dir); pid != 0 {
+		return pid
+	}
+	t.Fatal("no mosquitto runs")
+	return 0
+}
+
+func findBroker(dir string) int {
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
 		var pid int
@@ -451,7 +467,6 @@ func brokerPID(t *testing.T, dir string) int {
 			return pid
 		}
 	}
-	t.Fatal("no mosquitto runs")
 	return 0
 }
 
