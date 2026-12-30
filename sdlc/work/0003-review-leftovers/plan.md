@@ -257,3 +257,5 @@ Agreed with jescarri on 2026-12-29:
 - E5: mosquitto cuts each line of its log at 999 bytes, so a line of 64 KB cannot come, and the limit in `proc.go` stays. A client whose ID is longer than about 950 bytes is shown with the start of
   its ID and without its user; two such clients with the same start cannot be told apart. The broker's lines are read with their spaces (`proc.StartExact`), because a padded ID could
   otherwise imitate the end of a line.
+- F: `received` closes a channel when BlueZ leaves the bus, instead of counting. It also ends the attempt at once, where a count would only show after the time limit.
+- F: the check for the end of the run is after the rest of a dropped link, not at the top of the loop, so that the attempt is not counted.

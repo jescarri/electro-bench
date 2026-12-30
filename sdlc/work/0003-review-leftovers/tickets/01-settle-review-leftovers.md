@@ -68,13 +68,13 @@ starting the next one. After a `/clear`, continue on the same branch with the fi
 
 **F. Bluetooth LE**
 
-- [ ] A `ble.connect` that runs out of time names its phase and its number of attempts, and later jig errors give the attempts too (R19).
-- [ ] When BlueZ stops or restarts in any phase, the error is that BlueZ stopped (R20).
-- [ ] The run ending during a connect starts no new attempt, asks BlueZ to disconnect within 1 s, and reports the safe state only when the link is down (R21, N1).
+- [x] A `ble.connect` that runs out of time names its phase and its number of attempts, and later jig errors give the attempts too (R19).
+- [x] When BlueZ stops or restarts in any phase, the error is that BlueZ stopped (R20).
+- [x] The run ending during a connect starts no new attempt, asks BlueZ to disconnect within 1 s, and reports the safe state only when the link is down (R21, N1).
 
 **G. Bench, on the final code**
 
-- [ ] `make check-pi` has also passed after part E.
+- [x] `make check-pi` has also passed after part E.
 - [ ] With a link up, the safe state is reached within 5 s, 5 of 5 times; the times are in the MR (N1).
 - [ ] `make check`, `make check-pi`, `make check-browser` and one `make fullrun` pass (N3), and so does the eval `jig-flash-unseen`.
 - [ ] A second `make deploy` in a row changes nothing.
