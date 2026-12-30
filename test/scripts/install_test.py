@@ -21,7 +21,8 @@ JIGD_PID, BROKER_PID, OTHER_PID = 100, 101, 200
 FAKES = {
     "ssh": """while [ $# -gt 0 ]; do case $1 in -o) shift 2 ;; -*) shift ;; *) break ;; esac; done
 shift
-case "$*" in *confirm) [ ! -e "$S/no-new-connection" ] || exit 255 ;; esac
+case "$*" in *confirm) [ ! -e "$S/no-new-connection" ] || exit 255
+  [ ! -e "$S/undone-before-confirm" ] || "$JIG_ROOT/opt/jig/net-rollback.sh" restore ;; esac
 status=0; sh -c "$*" || status=$?
 case "$*" in *pi-setup.sh*) [ ! -e "$S/connection-breaks" ] || exit 255 ;; esac
 exit $status""",
@@ -230,6 +231,23 @@ class Install(unittest.TestCase):
         self.assertIn("network configuration confirmed", self.out)
         self.assertFalse((self.s / "active-jig-net-rollback.timer").exists())
         self.assertIn("wlan0", self.nm.read_text())
+
+    def test_an_install_during_the_countdown_starts_it_again(self):
+        self.nm.write_text("before\n")
+        self.state("reload-fails")
+        self.fails("undoes its network change")
+        (self.s / "reload-fails").unlink()
+        self.state("no-new-connection")
+        self.fails("no new SSH connection")
+        self.assertEqual(self.log().count("\nsystemd-run "), 2)  # 90 seconds from the second install on
+        saved = self.pi / "var/lib/jig-install/90-jig.conf.before"
+        self.assertEqual(saved.read_text(), "before\n")  # what is restored is still from before the first
+
+    def test_a_change_that_was_undone_is_not_confirmed(self):
+        self.state("undone-before-confirm")
+        self.fails("undone")
+        self.assertNotIn("network configuration confirmed", self.out)
+        self.assertNotIn("the jig runs on", self.out)
 
     # --- R30
 

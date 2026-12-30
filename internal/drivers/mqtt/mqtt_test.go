@@ -65,6 +65,7 @@ func confined(t *testing.T, program string) {
 type accessPoint struct {
 	mu    sync.Mutex
 	ended chan struct{} // nil while it is off
+	slow  bool          // the next question takes half a second
 }
 
 func (*accessPoint) Name() string                       { return "fakeap" }
@@ -76,6 +77,13 @@ func (a *accessPoint) Start(_ context.Context, c *core.Core) error {
 }
 
 func (a *accessPoint) AccessPoint() (netip.Addr, <-chan struct{}, error) {
+	a.mu.Lock()
+	slow := a.slow
+	a.slow = false
+	a.mu.Unlock()
+	if slow {
+		time.Sleep(500 * time.Millisecond)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.ended == nil {
@@ -99,6 +107,12 @@ func (a *accessPoint) set(on bool) {
 func (a *accessPoint) Operations() []core.Operation {
 	return []core.Operation{
 		core.Op("fakeap.on", "Start the access point.", func(context.Context, *core.Call, struct{}) (struct{}, error) { a.set(true); return struct{}{}, nil }, core.Hold),
+		core.Op("fakeap.slow", "Answer the next question late.", func(context.Context, *core.Call, struct{}) (struct{}, error) {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			a.slow = true
+			return struct{}{}, nil
+		}, core.Hold),
 		core.Op("fakeap.off", "Stop it.", func(context.Context, *core.Call, struct{}) (struct{}, error) { a.set(false); return struct{}{}, nil }, core.Hold),
 	}
 }

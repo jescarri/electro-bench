@@ -278,3 +278,10 @@ func TestTheProxySaysWhenTheWiFiWentOff(t *testing.T) {
 		t.Errorf("%d %s", status, body)
 	}
 }
+
+func TestATunnelWithoutAPortIsInvalid(t *testing.T) {
+	p := startProxiedWith(t, newFakes(t), 0, nil)
+	if _, _, status := p.connect("127.0.0.7:"); status != http.StatusBadRequest {
+		t.Errorf("%d", status)
+	}
+}

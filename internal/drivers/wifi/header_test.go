@@ -1,6 +1,7 @@
 package wifi_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -111,5 +112,66 @@ func TestAShortSecretHeaderIsNamedInAWarning(t *testing.T) {
 	}
 	if all := strings.Join(a.Warnings, "\n"); len(a.Warnings) != 2 || !strings.Contains(all, "secret_headers.X-Key") || !strings.Contains(all, "headers.Authorization") {
 		t.Fatalf("%q", a.Warnings)
+	}
+}
+
+func TestASecretInABinaryAnswerIsHidden(t *testing.T) {
+	j, log := startJig(t, newFakes(t), loopbackWiFi)
+	j.Observe("wifi.ap-start", apInput, nil)
+	b := serve(t, "127.0.0.9", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "\xff\xfe"+r.Header.Get("X-Key")+" and more")
+	})
+	var a struct {
+		Body []byte `json:"body_base64"`
+	}
+	j.Observe("wifi.http", `{"url":"`+b.URL+`","secret_headers":{"X-Key":"key-value-1"}}`, &a)
+	if string(a.Body) != "\xff\xfekey-value-1 and more" {
+		t.Errorf("the caller got %q", a.Body)
+	}
+	found := false
+	for _, e := range timeline(j) {
+		observed, _ := e.Data["observed"].(map[string]any)
+		text, ok := observed["body_base64"].(string)
+		if !ok {
+			continue
+		}
+		found = true
+		if raw, err := base64.StdEncoding.DecodeString(text); err != nil || strings.Contains(string(raw), "key-value-1") || !strings.Contains(string(raw), "and more") {
+			t.Errorf("the timeline has %q, %v", raw, err)
+		}
+	}
+	if !found {
+		t.Errorf("no body on the timeline: %s", records(j, log))
+	}
+}
+
+func TestARedirectToAnotherDeviceDoesNotCarrySecrets(t *testing.T) {
+	j, _ := startJig(t, newFakes(t), loopbackWiFi)
+	j.Observe("wifi.ap-start", apInput, nil)
+	tell := func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, r.Header.Get("X-Key")+"|"+r.Header.Get("X-Plain"))
+	}
+	other := serve(t, "127.0.0.10", tell)
+	first := serve(t, "127.0.0.9", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/other":
+			http.Redirect(w, r, other.URL, http.StatusFound)
+		case "/same":
+			http.Redirect(w, r, "/", http.StatusFound)
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		default:
+			tell(w, r)
+		}
+	})
+	for path, want := range map[string]string{"/other": "|plain", "/same": "key-value-1|plain"} {
+		var a headerAnswer
+		j.Observe("wifi.http", `{"url":"`+first.URL+path+`","headers":{"X-Plain":"plain"},"secret_headers":{"x-key":"key-value-1"}}`, &a)
+		if a.Body != want {
+			t.Errorf("%s: the device got %q, want %q", path, a.Body, want)
+		}
+	}
+	if r := j.Op("wifi.http", `{"url":"`+first.URL+`/loop"}`); !strings.Contains(r.Body, "redirect") {
+		t.Errorf("a loop: %s", r.Body)
 	}
 }

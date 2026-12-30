@@ -585,3 +585,134 @@ func TestARestartDoesNotHoldUpTheSafeState(t *testing.T) {
 		})
 	}
 }
+
+// The interface shows a new address and loses it while the broker restarts for it.
+func TestAnAddressThatGoesDuringTheRestartLeavesTheBoardItsBroker(t *testing.T) {
+	var flap atomic.Bool
+	b, e := startOnEth(t, func(o *mqtt.Options) {
+		now := o.Addresses
+		o.Addresses = func(name string) ([]net.IP, error) {
+			if flap.CompareAndSwap(true, false) {
+				return []net.IP{net.ParseIP("192.0.2.1")}, nil // seen once; this machine does not have it
+			}
+			return now(name)
+		}
+	})
+	lines := listening(t, b)
+	<-lines
+	e.set()
+	jigtest.Eventually(t, "it has no address", func() bool { return is(b.status().Reachable, false) })
+	flap.Store(true)
+	waitEvent(b.Jig, "restarted", func(ev event) bool { return strings.Contains(fmt.Sprint(ev.Data["reason"]), "no address") })
+	if s := b.status(); !s.Running || !is(s.Reachable, false) || s.Agent != "" {
+		t.Errorf("%+v", s)
+	}
+	if h := b.health(); !strings.Contains(h.Reason, "eth9") {
+		t.Errorf("%+v", h)
+	}
+	board, err := connect(t, b.board, "board", "board-secret-1", nil)
+	if err != nil {
+		t.Fatalf("the board has no broker: %v", err)
+	}
+	board.Publish("m", 1, false, "from the board").Wait()
+	select {
+	case l := <-lines:
+		if !strings.Contains(l, "from the board") {
+			t.Errorf("the subscriber got %s", l)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the subscriber got nothing")
+	}
+	e.set("127.0.0.3")
+	waitEvent(b.Jig, "restarted", func(ev event) bool { return ev.Data["agent"] == b.agentAt("127.0.0.3") })
+	if _, err := connect(t, b.agentAt("127.0.0.3"), "agent", "agent-secret-2", nil); err != nil {
+		t.Errorf("the agent at the new address: %v", err)
+	}
+	if n := len(events(b, "restart_failed")); n != 0 {
+		t.Errorf("%d failed restarts", n)
+	}
+}
+
+func TestABrokerThatDiesWithItsAccessPointIsGone(t *testing.T) {
+	b := startBench(t)
+	b.Observe("fakeap.on", "", nil)
+	b.Observe("mqtt.start", startInput, nil)
+	// While a second start is under way, the jig cannot act on what happens to the first broker.
+	b.Observe("fakeap.slow", "", nil)
+	second := make(chan jigtest.Reply, 1)
+	go func() { second <- b.Op("mqtt.start", startInput) }()
+	time.Sleep(100 * time.Millisecond)
+	_ = syscall.Kill(brokerPID(t, b.dir), syscall.SIGKILL)
+	time.Sleep(100 * time.Millisecond)
+	b.Observe("fakeap.off", "", nil)
+	if r := <-second; r.OK {
+		t.Errorf("the second start: %s", r.Body)
+	}
+	jigtest.Eventually(t, "the status says that no broker runs", func() bool { return !b.status().Running })
+	b.Observe("fakeap.on", "", nil)
+	b.Observe("mqtt.start", startInput, nil)
+}
+
+func TestARestartIsInTheStatusAndTheHealth(t *testing.T) {
+	slow := newSlowBroker(t)
+	b, e := startOnEth(t, func(o *mqtt.Options) { o.Mosquitto = slow.program() })
+	slow.hold()
+	e.set("127.0.0.2")
+	slow.waitBegun()
+	starting := func() bool {
+		var s struct{ Running, Starting bool }
+		b.Observe("mqtt.status", "", &s)
+		return s.Starting && !s.Running
+	}
+	if !starting() {
+		t.Error("the status does not say that the broker is starting")
+	}
+	if h := b.health(); !strings.Contains(h.Reason, "starting") {
+		t.Errorf("%+v", h)
+	}
+	slow.free()
+	waitEvent(b.Jig, "restarted", nil)
+	if starting() || b.health().Reason != "" {
+		t.Error("it still says so afterwards")
+	}
+	b.Observe("mqtt.stop", "", nil)
+	if starting() || b.health().Reason != "" {
+		t.Error("a stopped broker is starting")
+	}
+}
+
+// A broker that takes connections and says nothing.
+func TestTheJigsClientTriesAgainWithinFiveSeconds(t *testing.T) {
+	_, r := startRelayed(t)
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	tries := make(chan time.Time, 100)
+	go func() {
+		for {
+			c, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			tries <- time.Now()
+			go func() { // CONNACK, and no answer to SUBSCRIBE
+				time.Sleep(2 * time.Second)
+				_, _ = c.Write([]byte{0x20, 2, 0, 0})
+			}()
+		}
+	}()
+	r.mu.Lock()
+	r.to = silent.Addr().String()
+	r.mu.Unlock()
+	r.cut(false)
+	last := <-tries
+	for range 3 {
+		now := <-tries
+		if gap := now.Sub(last); gap > 5*time.Second {
+			t.Errorf("%s between two tries", gap)
+		}
+		last = now
+	}
+}

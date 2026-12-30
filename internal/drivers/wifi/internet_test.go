@@ -275,3 +275,23 @@ func TestAScanWhoseRunEndsStopsWaitingForTheRadio(t *testing.T) {
 		t.Errorf("after %s: %s", took, r.Body)
 	}
 }
+
+func TestWhileTheFirewallOpensTheStatusDoesNotSayOff(t *testing.T) {
+	f := newFakes(t)
+	j, _ := startJig(t, f, nil)
+	j.Observe("wifi.ap-start", apInput, nil)
+	p := f.sys.plan("nft -f", "wait")
+	done := make(chan jigtest.Reply, 1)
+	go func() { done <- j.Op("wifi.internet", `{"on":true}`) }()
+	<-p.used
+	if s := internetOf(j); s != (internetStatus{true, true}) {
+		t.Errorf("status %+v", s)
+	}
+	close(p.freed)
+	if r := <-done; !r.OK {
+		t.Errorf("%s", r.Body)
+	}
+	if s := internetOf(j); s != (internetStatus{Internet: true}) {
+		t.Errorf("status %+v", s)
+	}
+}
