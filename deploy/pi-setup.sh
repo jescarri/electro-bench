@@ -144,8 +144,14 @@ nm="$root/etc/NetworkManager/conf.d/90-jig.conf"
 nm_want=$'# The jig runs WiFi on wlan0 itself (electro-bench, deploy/pi-setup.sh).\n[keyfile]\nunmanaged-devices=interface-name:wlan0'
 # An install that failed less than 90 seconds ago made the change, and it would still be undone: count from now again, so
 # that this install has the time to confirm it.
-if systemctl is-active --quiet jig-net-rollback.timer && "$root/opt/jig/net-rollback.sh" extend; then
-  echo rollback-armed
+if systemctl is-active --quiet jig-net-rollback.timer; then
+  extended=0
+  "$root/opt/jig/net-rollback.sh" extend || extended=$?
+  case $extended in
+    0) echo rollback-armed ;;
+    3) ;; # just undone: it is made again below
+    *) echo "install: the countdown for the network change could not start again" >&2; exit 1 ;;
+  esac
 fi
 if [[ $(cat "$nm" 2>/dev/null) != "$nm_want" ]]; then
   "$root/opt/jig/net-rollback.sh" arm

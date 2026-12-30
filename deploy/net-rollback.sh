@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Undo or keep the jig's change to NetworkManager. Installed by pi-setup.sh as /opt/jig/net-rollback.sh; run as root.
 #   net-rollback.sh arm       save the configuration and restore it in 90 seconds unless confirmed
-#   net-rollback.sh extend    count the 90 seconds from now again; fails when there is nothing left to undo
+#   net-rollback.sh extend    count the 90 seconds from now again; exits with 3 when there is nothing left to undo,
+#                             and undoes the change at once when the countdown cannot start
 #   net-rollback.sh confirm   keep the new configuration; fails when it was undone already
 #   net-rollback.sh restore   put the saved configuration back now (the timer runs this)
 set -euo pipefail
@@ -12,7 +13,7 @@ saved="$root/var/lib/jig-install/90-jig.conf.before"
 absent="$root/var/lib/jig-install/90-jig.conf.absent"
 unit=jig-net-rollback
 
-countdown() {
+countdown() { # its last command gives its status
   systemctl reset-failed "$unit.timer" "$unit.service" 2>/dev/null || true
   systemd-run --quiet --unit="$unit" --on-active=90 --timer-property=AccuracySec=1s "$root/opt/jig/net-rollback.sh" restore
 }
@@ -36,8 +37,11 @@ case ${1:-} in
     countdown
     ;;
   extend)
-    stop_in_time || exit 1
-    countdown
+    stop_in_time || exit 3
+    if ! countdown; then
+      "$0" restore
+      exit 1
+    fi
     ;;
   confirm)
     if ! stop_in_time; then
