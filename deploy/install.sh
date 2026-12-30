@@ -36,7 +36,12 @@ if grep -qx 'rollback-armed' <<<"$out"; then
     exit 0
   fi
   # A new connection, not the one that made the change: it proves that SSH still works.
-  if ! ssh -o ConnectTimeout=10 -o ControlPath=none "$pi" sudo /opt/jig/net-rollback.sh confirm; then
+  status=0
+  ssh -o ConnectTimeout=10 -o ControlPath=none "$pi" sudo /opt/jig/net-rollback.sh confirm || status=$?
+  if ((status && status != 255)); then
+    echo "install: the network change was not confirmed, or undone before that; run the install again" >&2
+    exit 1
+  elif ((status)); then
     echo "install: no new SSH connection; the Pi restores its network configuration within 90 seconds" >&2
     exit 1
   fi

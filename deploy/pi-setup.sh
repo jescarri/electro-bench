@@ -142,6 +142,11 @@ fi
 # off SSH.
 nm="$root/etc/NetworkManager/conf.d/90-jig.conf"
 nm_want=$'# The jig runs WiFi on wlan0 itself (electro-bench, deploy/pi-setup.sh).\n[keyfile]\nunmanaged-devices=interface-name:wlan0'
+# An install that failed less than 90 seconds ago made the change, and it would still be undone: count from now again, so
+# that this install has the time to confirm it.
+if systemctl is-active --quiet jig-net-rollback.timer && "$root/opt/jig/net-rollback.sh" extend; then
+  echo rollback-armed
+fi
 if [[ $(cat "$nm" 2>/dev/null) != "$nm_want" ]]; then
   "$root/opt/jig/net-rollback.sh" arm
   echo rollback-armed # at once: install.sh must know it also when the rest fails
@@ -149,9 +154,6 @@ if [[ $(cat "$nm" 2>/dev/null) != "$nm_want" ]]; then
   nmcli general reload conf
   nmcli device set wlan0 managed no
   changed "wlan0 left alone by NetworkManager ($nm)"
-elif systemctl is-active --quiet jig-net-rollback.timer; then
-  # An install that failed less than 90 seconds ago made the change, and it would still be undone.
-  echo rollback-armed
 fi
 
 if [[ $restart == yes ]] || ! systemctl is-active --quiet jigd.service; then
