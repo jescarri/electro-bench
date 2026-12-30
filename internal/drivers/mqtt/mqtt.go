@@ -334,16 +334,25 @@ func (d *Driver) received(m paho.Message) {
 		msg.PayloadBase64 = base64.StdEncoding.EncodeToString(m.Payload())
 	}
 	data := map[string]any{"topic": msg.Topic, "qos": msg.QoS, "retained": msg.Retained}
+	// Secrets are hidden first: a cut or an encoding would leave a part that nobody recognises.
+	payload := core.Hide(m.Payload(), d.core.CurrentRun().Secrets())
 	const shown = 4096
-	switch {
-	case msg.Payload != "" && len(msg.Payload) > shown:
-		data["payload"], data["truncated"] = msg.Payload[:shown], len(msg.Payload)
-	case msg.Payload != "":
-		data["payload"] = msg.Payload
-	case len(msg.PayloadBase64) > shown:
-		data["payload_base64"], data["truncated"] = msg.PayloadBase64[:shown], len(m.Payload())
-	case msg.PayloadBase64 != "":
-		data["payload_base64"] = msg.PayloadBase64
+	if utf8.Valid(payload) {
+		if len(payload) > shown {
+			end := shown
+			for !utf8.RuneStart(payload[end]) {
+				end--
+			}
+			payload, data["truncated"] = payload[:end], len(m.Payload())
+		}
+		if len(payload) > 0 {
+			data["payload"] = string(payload)
+		}
+	} else {
+		if most := base64.StdEncoding.DecodedLen(shown); len(payload) > most {
+			payload, data["truncated"] = payload[:most], len(m.Payload())
+		}
+		data["payload_base64"] = base64.StdEncoding.EncodeToString(payload)
 	}
 	d.event("message", data)
 	d.mu.Lock()
