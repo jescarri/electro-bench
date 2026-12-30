@@ -49,10 +49,10 @@ starting the next one. After a `/clear`, continue on the same branch with the fi
 
 **D. WiFi**
 
-- [ ] A failure at any step of switching internet on undoes the earlier steps. A failure while switching off does not stop the other steps. A client that leaves interrupts neither (R8).
-- [ ] The error says whether the board can still reach the internet or that the jig cannot tell, and `wifi.status` never says off while any part may be open (R9).
-- [ ] `wifi.http` and the web proxy report each case in the plan's D3 as the device's, the jig's, invalid input or an answer (R10).
-- [ ] A cancelled `wifi.scan` ends within 1 s with a busy radio, and reports that the run ended (R11).
+- [x] A failure at any step of switching internet on undoes the earlier steps. A failure while switching off does not stop the other steps. A client that leaves interrupts neither (R8).
+- [x] The error says whether the board can still reach the internet or that the jig cannot tell, and `wifi.status` never says off while any part may be open (R9).
+- [x] `wifi.http` and the web proxy report each case in the plan's D3 as the device's, the jig's, invalid input or an answer (R10).
+- [x] A cancelled `wifi.scan` ends within 1 s with a busy radio, and reports that the run ended (R11).
 
 **E. MQTT**
 

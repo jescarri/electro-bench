@@ -249,3 +249,6 @@ Agreed with jescarri on 2026-12-29:
 - C2: the recorder keeps at least the last 4 KB as context, not only the longest secret − 1, so that a secret given while the board already prints it is seen too. It also remembers
   where it hid the rest of an ended run's secret, because a `serial.wait` can match there after that run's secrets are forgotten.
 - C2: `test/browser/check.sh` gives its password on standard input too, as the skill now says.
+- D2: a failed undo is on the timeline too: the `internet` event has `unknown` when the jig cannot tell what is open.
+- D3: `ETIMEDOUT` from the kernel counts as "no answer in time". Two hooks are added for the tests, `Options.Lookup` and `Options.Connect`, because no test can make the kernel give most of the
+  jig's errors.

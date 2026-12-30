@@ -1176,6 +1176,7 @@ Observed:
 | `devices[].mac` | string |  |  |
 | `devices[].since` | time |  |  |
 | `internet` | boolean |  |  |
+| `internet_unknown` | boolean |  | true when a failure left the jig unsure whether the board reaches the internet; internet is true while any part of the way there may be open |
 | `network` | string |  |  |
 | `ssid` | string |  |  |
 
@@ -1307,6 +1308,7 @@ Observed:
 | `access_point.devices[].mac` | string |  |  |
 | `access_point.devices[].since` | time |  |  |
 | `access_point.internet` | boolean |  |  |
+| `access_point.internet_unknown` | boolean |  | true when a failure left the jig unsure whether the board reaches the internet; internet is true while any part of the way there may be open |
 | `access_point.network` | string |  |  |
 | `access_point.ssid` | string |  |  |
 | `client` | object |  |  |
