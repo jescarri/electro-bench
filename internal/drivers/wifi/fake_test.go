@@ -181,7 +181,7 @@ func newFakes(t *testing.T) *fakes {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(run) })
-	f := &fakes{t: t, dir: dir, run: run, sys: &fakeSystem{sysctl: map[string]string{}, uplink: []netip.Prefix{netip.MustParsePrefix("192.168.2.97/24")}}}
+	f := &fakes{t: t, dir: dir, run: run, sys: &fakeSystem{t: t, sysctl: map[string]string{}, uplink: []netip.Prefix{netip.MustParsePrefix("192.168.2.97/24")}}}
 	f.dhcp = func(context.Context, string) (netip.Prefix, error) {
 		return netip.MustParsePrefix("192.168.4.2/24"), nil
 	}
@@ -272,10 +272,65 @@ type fakeSystem struct {
 	up       bool
 	sysctl   map[string]string
 	failNft  bool
+	t        *testing.T
 	uplink   []netip.Prefix
+	plans    []*plan
 }
 
-func (s *fakeSystem) Command(_ context.Context, program string, args ...string) (string, error) {
+// plan makes the next uses of a command or kernel setting go wrong.
+type plan struct {
+	match string   // the start of the command with its arguments, or of the setting's name
+	next  []string // for each use: "ok", "fail", "killed" (hangs until its time is up) or "wait" (until release is called)
+	freed chan struct{}
+	used  chan struct{} // gets a value when a use begins to wait
+}
+
+func (s *fakeSystem) plan(match string, next ...string) *plan {
+	p := &plan{match: match, next: next, freed: make(chan struct{}), used: make(chan struct{}, 10)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.plans = append(s.plans, p)
+	return p
+}
+
+// planned does what a plan says for this use. Called without the lock.
+func (s *fakeSystem) planned(ctx context.Context, what string) error {
+	s.mu.Lock()
+	var p *plan
+	do := "ok"
+	for _, q := range s.plans {
+		if strings.HasPrefix(what, q.match) && len(q.next) > 0 {
+			p, do, q.next = q, q.next[0], q.next[1:]
+			break
+		}
+	}
+	s.mu.Unlock()
+	switch do {
+	case "fail":
+		return fmt.Errorf("exit status 1")
+	case "killed":
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+			s.t.Errorf("%s had no time limit", what)
+			return fmt.Errorf("signal: killed")
+		}
+	case "wait":
+		p.used <- struct{}{}
+		select {
+		case <-p.freed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *fakeSystem) Command(ctx context.Context, program string, args ...string) (string, error) {
+	if err := s.planned(ctx, program+" "+strings.Join(args, " ")); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.commands = append(s.commands, program+" "+strings.Join(args, " "))
@@ -306,6 +361,9 @@ func (s *fakeSystem) Command(_ context.Context, program string, args ...string) 
 }
 
 func (s *fakeSystem) Sysctl(name, value string) (string, error) {
+	if err := s.planned(context.Background(), name); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old := s.sysctl[name]

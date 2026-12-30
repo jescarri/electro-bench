@@ -33,11 +33,19 @@ type proxied struct {
 // startProxied runs the service with the web proxy on localhost and an access point on 127.0.0.0/24.
 func startProxied(t *testing.T, f *fakes, idle time.Duration) *proxied {
 	t.Helper()
+	return startProxiedWith(t, f, idle, nil)
+}
+
+func startProxiedWith(t *testing.T, f *fakes, idle time.Duration, change func(*wifi.Options)) *proxied {
+	t.Helper()
 	var token string
 	opts := f.options()
 	loopbackWiFi(&opts)
 	opts.ProxyListen = "127.0.0.1:0"
 	opts.Tokens = tokens{&token}
+	if change != nil {
+		change(&opts)
+	}
 	log := &logBuffer{}
 	opts.Log = slog.New(slog.NewTextHandler(log, nil))
 	d := wifi.New(opts)
