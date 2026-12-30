@@ -107,6 +107,8 @@ type Result struct {
 	Error    *Error `json:"error,omitempty"`
 	At       *Time  `json:"at,omitempty"`
 	Run      string `json:"run,omitempty"`
+	// Warnings are about the request, such as a secret that is too short to be hidden everywhere.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Failed is the result for an error raised outside an operation.

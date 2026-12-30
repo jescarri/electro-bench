@@ -45,7 +45,7 @@ func (c *Core) UploadLimit() int64 { return c.opts.UploadLimit }
 // Upload stores a bundle that arrives as a tar archive. It is not in the operation list, because its input
 // is no JSON; it follows the same rules otherwise. open is called once the client may upload.
 func (c *Core) Upload(ctx context.Context, client, runID string, open func() io.Reader) Result {
-	return c.perform(ctx, uploadOperation, Request{Client: client, RunID: runID}, map[string]any{}, nil,
+	return c.perform(ctx, uploadOperation, Request{Client: client, RunID: runID}, &given{shown: map[string]any{}},
 		func(_ context.Context, run string) (any, error) {
 			tmp, err := os.MkdirTemp(filepath.Join(c.store.dir, "tmp"), "upload-")
 			if err != nil {

@@ -75,7 +75,7 @@ func JobOp[In, Out any](name, description string,
 	prepare func(context.Context, *Call, In) (func(context.Context, *Job) (Out, error), error)) Operation {
 	o := describe[In, JobInfo](name, description, []Need{Hold})
 	o.Job = true
-	result, err := schemaFor[Out]()
+	result, err := schemaFor[Out](map[*jsonschema.Schema]string{})
 	if err != nil {
 		panic(fmt.Sprintf("operation %s: result: %v", name, err))
 	}

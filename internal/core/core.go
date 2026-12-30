@@ -244,14 +244,16 @@ func (c *Core) Do(ctx context.Context, req Request, emit func(Result) error) Res
 	if len(req.Input) == 0 {
 		req.Input = json.RawMessage("{}")
 	}
-	shown, secrets, err := op.check(req.Input)
+	in, err := op.check(req.Input)
 	if err != nil {
 		// The input is not logged: it may hold a secret under a misspelled name.
 		return c.Refused(op.Name, req.Client, req.RunID, err)
 	}
-	return c.perform(ctx, op, req, shown, secrets, func(ctx context.Context, run string) (any, error) {
-		return c.invoke(ctx, op, req, run, secrets, emit)
+	res := c.perform(ctx, op, req, in, func(ctx context.Context, run string) (any, error) {
+		return c.invoke(ctx, op, req, run, in.values(), emit)
 	})
+	res.Warnings = in.warnings()
+	return res
 }
 
 // Refused records a request that was refused before it could start, without its input. For the holder it renews
@@ -283,7 +285,7 @@ func (c *Core) flush(ctx context.Context) {
 func (c *Core) Now() Time { return Time{c.clock.Now()} }
 
 // perform admits an operation, puts it and its result on the timeline, and runs do in between.
-func (c *Core) perform(ctx context.Context, op *Operation, req Request, shown map[string]any, secrets []string,
+func (c *Core) perform(ctx context.Context, op *Operation, req Request, in *given,
 	do func(ctx context.Context, run string) (any, error)) Result {
 	r, holder, err := c.enter(op, req.Client, req.RunID)
 	if err != nil {
@@ -304,8 +306,14 @@ func (c *Core) perform(ctx context.Context, op *Operation, req Request, shown ma
 	if op.NeedsHold {
 		c.flush(ctx)
 	}
-	c.log.Info("operation", "operation", op.Name, "client", req.Client, "input", shown)
-	finish, err := c.note(r, holder, op, req.Client, shown, secrets)
+	secrets := hideable(in.values())
+	if r != nil {
+		r.tl.hide(secrets)
+		secrets = r.tl.hidden()
+		in.hideParts(secrets)
+	}
+	c.log.Info("operation", "operation", op.Name, "client", req.Client, "input", scrubMap(in.shown, secrets))
+	finish, err := c.note(r, holder, op, req.Client, in.shown)
 	if err != nil {
 		c.log.Error("cannot write the timeline", "operation", op.Name, "error", err)
 		if op.NeedsHold && !op.always { // a change that cannot be recorded is not made
@@ -334,7 +342,10 @@ func (c *Core) perform(ctx context.Context, op *Operation, req Request, shown ma
 	}
 	result := map[string]any{"ok": true}
 	if !op.recorded && observed != nil {
-		result["observed"] = brief(observed)
+		if r != nil { // it may have got more secrets meanwhile
+			secrets = r.tl.hidden()
+		}
+		result["observed"] = brief(op.recordedForm(observed, secrets))
 	}
 	finish(result)
 	if t, ok := observed.(takeOut); ok {
@@ -345,11 +356,10 @@ func (c *Core) perform(ctx context.Context, op *Operation, req Request, shown ma
 }
 
 // note puts the start of an operation on the timeline. The returned function adds its result.
-func (c *Core) note(r *run, holder bool, op *Operation, client string, input map[string]any, secrets []string) (func(map[string]any), error) {
+func (c *Core) note(r *run, holder bool, op *Operation, client string, input map[string]any) (func(map[string]any), error) {
 	if r == nil {
 		return func(map[string]any) {}, nil
 	}
-	r.tl.hide(secrets)
 	seq, err := r.tl.append("core", "operation", map[string]any{"operation": op.Name, "client": client, "input": input})
 	if err != nil && holder && !errors.Is(err, errTimelineClosed) {
 		return func(map[string]any) {}, err

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 )
 
 // RunRef is the run that went on at one moment, or none. What a driver adds through it goes to that run only: it is
@@ -46,13 +45,8 @@ func (r RunRef) Secrets() []string {
 	if r.run == nil {
 		return nil
 	}
-	r.run.tl.mu.Lock()
-	defer r.run.tl.mu.Unlock()
-	return slices.Clone(r.run.tl.secrets)
+	return r.run.tl.hidden()
 }
-
-// Redacted stands for a secret on the timeline.
-const Redacted = redacted
 
 var recordFile = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 

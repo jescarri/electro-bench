@@ -48,6 +48,9 @@ type recorder struct {
 	quit  chan struct{} // closed when the driver stops; what comes later is dropped
 	done  chan struct{}
 
+	masking sync.Mutex // taken before mu
+	mask    core.Masker
+
 	mu       sync.Mutex
 	ring     []byte // the last bytes received
 	end      int64  // position after the last byte
@@ -146,6 +149,38 @@ func (r *recorder) read(pos int64, p []byte) (int, error) {
 		With("oldest", oldest)
 }
 
+// hidden returns parts of the log, each given by its two positions, without what belongs to a secret. ok is false
+// when the log around them is gone, so that nobody can tell.
+func (r *recorder) hidden(parts []int64, secrets []string) (texts []string, ok bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = r.flush(ctx, false) // so that the masker knows where the last run ended
+	r.masking.Lock()
+	defer r.masking.Unlock()
+	reach := int64(r.mask.Reach(secrets))
+	from := max(0, parts[0]-reach)
+	text := make([]byte, parts[1]+reach-from)
+	size := 0
+	for size < len(text) {
+		n, err := r.read(from+int64(size), text[size:])
+		if err != nil {
+			return nil, false
+		}
+		if n == 0 {
+			break
+		}
+		size += n
+	}
+	for i := 0; i < len(parts); i += 2 {
+		part := ""
+		if parts[i] >= 0 {
+			part = r.mask.Part(text[:size], from, int(parts[i]-from), int(parts[i+1]-from), secrets)
+		}
+		texts = append(texts, part)
+	}
+	return texts, true
+}
+
 // save writes the log to the run's record, and its lines to the timeline.
 func (r *recorder) save() {
 	defer close(r.done)
@@ -155,25 +190,30 @@ func (r *recorder) save() {
 	var board string
 	var run core.RunRef // the run that the line belongs to
 	// emit puts the line on the timeline. A line that has not ended is kept back while it ends in the middle of a
-	// secret, unless force is set.
+	// secret, unless force is set. The line end is not shown, but it may belong to a secret.
 	emit := func(ended, force bool) {
 		if len(line) == 0 {
 			return
 		}
-		secrets := run.Secrets()
-		if n := startOfSecret(line, secrets); n > 0 && !ended {
-			if !force {
-				return
-			}
-			line = append(line[:len(line)-n], core.Redacted...)
+		n := len(line)
+		if ended {
+			n = len(bytes.TrimSuffix(line[:n-1], []byte("\r")))
 		}
-		for _, s := range secrets {
-			line = bytes.ReplaceAll(line, []byte(s), []byte(core.Redacted))
+		secrets := run.Secrets()
+		r.masking.Lock()
+		if !ended && !force && r.mask.Inside(line, secrets) {
+			r.masking.Unlock()
+			return
+		}
+		shown := r.mask.Next(line, n, secrets)
+		r.masking.Unlock()
+		line = line[:0]
+		if n == 0 {
+			return
 		}
 		data := map[string]any{"board": board, "position": linePos, "received_at": lineAt}
-		addText(data, line)
+		addText(data, shown)
 		run.Event("serial", "line", data)
-		line = line[:0]
 	}
 	idle := time.NewTimer(lineIdle)
 	defer idle.Stop()
@@ -211,20 +251,20 @@ func (r *recorder) save() {
 		}
 		if c.board != board || c.run != run { // a line belongs to one board and one run
 			emit(false, true)
+			if c.run != run {
+				r.masking.Lock()
+				r.mask.EndRun(run.Secrets())
+				r.masking.Unlock()
+			}
 			board, run = c.board, c.run
 		}
 		for i, b := range c.data {
 			if len(line) == 0 {
 				linePos, lineAt = c.pos+int64(i), c.at
 			}
-			if b == '\n' {
-				if n := len(line); n > 0 && line[n-1] == '\r' {
-					line = line[:n-1]
-				}
+			if line = append(line, b); b == '\n' {
 				emit(true, true)
-				continue
-			}
-			if line = append(line, b); len(line) >= maxLine {
+			} else if len(line) >= maxLine {
 				emit(false, len(line) >= 2*maxLine)
 			}
 		}
@@ -245,18 +285,6 @@ func (r *recorder) addSegment(s segment) {
 		}
 	}
 	r.segments = append(r.segments, s)
-}
-
-// startOfSecret returns how many bytes at the end of a line may be the start of a secret.
-func startOfSecret(line []byte, secrets []string) (longest int) {
-	for _, s := range secrets {
-		for n := min(len(s)-1, len(line)); n > longest; n-- {
-			if string(line[len(line)-n:]) == s[:n] {
-				longest = n
-			}
-		}
-	}
-	return longest
 }
 
 // flush waits until everything received so far is in the run's record. last says that the run ends here.
