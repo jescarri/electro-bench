@@ -48,11 +48,18 @@ func TestAConnectThatRunsOutOfTimeNamesItsPhaseAndAttempts(t *testing.T) {
 func TestTheRestAfterADropIsNoAttempt(t *testing.T) {
 	b := start(t, fakebluez.Options{})
 	b.bluez.Add(testfwServer())
-	b.bluez.NextLinks(fakebluez.Drops)
 	j := b.Take()
-	r := j.Op("ble.connect", connectWithin("250")) // a scan of 0.1 s, the drop, and a rest of 0.2 s
-	if n := b.bluez.Connects(); n != 1 {
-		t.Skipf("%d links: this machine was too slow or too fast", n)
+	var r jigtest.Reply
+	for try := 1; ; try++ { // a slow machine may not get to the link in time
+		b.bluez.NextLinks(fakebluez.Drops)
+		before := b.bluez.Connects()
+		r = j.Op("ble.connect", connectWithin("250")) // a scan of 0.1 s, the drop, and a rest of 0.2 s
+		if b.bluez.Connects() == before+1 {
+			break
+		}
+		if try == 10 {
+			t.Fatalf("it never got to one link: %s", r.Body)
+		}
 	}
 	if r.OK || r.Error.Details["attempts"] != 1.0 || r.Error.Details["phase"] != "connecting" || !strings.Contains(r.Error.Reason, "1 dropped") {
 		t.Errorf("%s", r.Body)

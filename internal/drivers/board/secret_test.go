@@ -213,6 +213,23 @@ func TestTextWithoutASecretIsNotChanged(t *testing.T) {
 	expectLines(t, jig, j.Run, want...)
 }
 
+func TestASerialWaitDoesNotCutTheLineThatIsBeingPrinted(t *testing.T) {
+	_, mini, jig := startWithBoard(t)
+	for _, secret := range []string{"", eight} {
+		j := jig.Take()
+		if secret != "" {
+			give(j, secret)
+		}
+		for _, waiter := range []*jigtest.Jig{j, jig} { // with the hold and without
+			mini.say(t, jig, "testfw rea")
+			waiter.Observe("serial.wait", `{"pattern":"testfw rea"}`, nil)
+			mini.say(t, jig, "dy\r\n")
+		}
+		j.Observe("hold.release", "", nil)
+		expectLines(t, jig, j.Run, "testfw ready", "testfw ready")
+	}
+}
+
 func TestASerialWaitThatMatchesPartOfASecretHidesItOnTheTimeline(t *testing.T) {
 	_, mini, jig := startWithBoard(t)
 	j := jig.Take()
