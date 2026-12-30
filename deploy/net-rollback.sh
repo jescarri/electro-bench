@@ -45,7 +45,7 @@ case ${1:-} in
     ;;
   confirm)
     if ! stop_in_time; then
-      echo "net-rollback: the network change was undone already" >&2
+      echo "net-rollback: nothing to confirm: the network change was undone, or confirmed before" >&2
       exit 1
     fi
     rm -f "$saved" "$absent"

@@ -205,6 +205,9 @@ func (d *Driver) followAddress(s *session, b *broker) bool {
 	var fresh *broker
 	for again := true; ; {
 		why = fmt.Sprintf("%s has a new address, %s instead of %s", host, next, was)
+		if next.Equal(old) {
+			why = fmt.Sprintf("%s lost its address, %s, for a moment", host, old)
+		}
 		if next == nil {
 			why = fmt.Sprintf("%s got a new address and lost it again, so it has no address now; the broker runs for the board only", host)
 		}
