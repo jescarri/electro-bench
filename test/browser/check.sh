@@ -23,9 +23,10 @@ $jig serial wait --pattern 'testfw ready' --timeout-ms 10000 >/dev/null
 ssid=jig-browser-$RANDOM
 password=$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
 pos=$($jig serial write --text "ap-start $ssid " | field observed.position)
-$jig serial write --secret "$password" --newline >/dev/null
+# On standard input: flags are in the process list.
+printf '{"secret":"%s"}' "$password" | $jig serial write --newline --input - >/dev/null
 board=$($jig serial wait --pattern 'ap started (\S+)' --from "$pos" | field observed.groups.0)
-$jig wifi join --ssid "$ssid" --password "$password" >/dev/null
+printf '{"password":"%s"}' "$password" | $jig wifi join --ssid "$ssid" --input - >/dev/null
 echo "check: the jig joined $ssid; the board's pages are at http://$board"
 
 # Its own assignment, so that a missing login stops the check.

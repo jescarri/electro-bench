@@ -187,7 +187,7 @@ func flagsFor(op *operation, stdin io.Reader) (*pflag.FlagSet, func() (map[strin
 	fs := pflag.NewFlagSet(op.Name, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
-	raw := fs.String("input", "", "the whole input as JSON, or - to read it from standard input; flags override it")
+	raw := fs.String("input", "", "the whole input as JSON, or - to read it from standard input, which keeps secrets out of the process list; flags override it")
 	values := map[string]func() (any, error){}
 	for name, p := range op.Input.Properties {
 		flag := strings.ReplaceAll(name, "_", "-")
@@ -197,6 +197,9 @@ func flagsFor(op *operation, stdin io.Reader) (*pflag.FlagSet, func() (map[strin
 		}
 		if slices.Contains(op.Input.Required, name) {
 			text += " (required)"
+		}
+		if p.WriteOnly {
+			text = strings.TrimSpace(text + " (secret: others on this machine can see it in the process list; to keep it out, give it with --input -)")
 		}
 		switch schemaType(p) {
 		case "boolean":
