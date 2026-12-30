@@ -140,6 +140,17 @@ func TestBluetoothFaultsOnThePi(t *testing.T) {
 		t.Errorf("BlueZ stopped: %s", r.Body)
 	}
 	command(t, "systemctl", "start", "bluetooth")
+	time.Sleep(2 * time.Second)
+
+	// BlueZ restarts during a ble.connect, which still scans: no board has this address.
+	got := make(chan jigtest.Reply, 1)
+	go func() { got <- j.Op("ble.connect", `{"address":"02:00:00:00:00:01","timeout_ms":20000}`) }()
+	jigtest.Eventually(t, "the scan runs", func() bool { return strings.Contains(command(t, "bluetoothctl", "show"), "Discovering: yes") })
+	command(t, "systemctl", "restart", "bluetooth")
+	if r := <-got; r.OK || r.Error.Code != "ble_bluez_stopped" || r.Error.Details["attempts"] != 1.0 || r.Error.Details["phase"] != "scanning" {
+		t.Errorf("BlueZ restarted during a connect: %s", r.Body)
+	}
+	time.Sleep(2 * time.Second)
 	jigtest.Eventually(t, "the device starts again", func() bool { return j.Op("ble.device-start", jigProfile).OK })
 }
 
@@ -322,5 +333,77 @@ func TestTheJigUsesTheBoardAsABluetoothClient(t *testing.T) {
 	}
 	if strings.Contains(command(t, "bluetoothctl", "show"), "Discovering: yes") {
 		t.Error("a scan still runs")
+	}
+}
+
+// connectedDevices lists the devices that BlueZ has a link with.
+func connectedDevices(t *testing.T) string {
+	t.Helper()
+	out := command(t, "bluetoothctl", "devices", "Connected")
+	if !strings.Contains(out, "Device ") {
+		return ""
+	}
+	return out
+}
+
+// release ends the run, and checks that the jig says it is safe within 5 s, and that no Bluetooth link is left then.
+func release(t *testing.T, j *jigtest.Jig, what string) {
+	t.Helper()
+	var out struct {
+		SafeState []struct {
+			Driver string
+			Safe   bool
+			Error  string
+		} `json:"safe_state"`
+	}
+	began := time.Now()
+	j.Observe("hold.release", "", &out)
+	took := time.Since(began)
+	left := connectedDevices(t)
+	t.Logf("%s: safe after %s", what, took.Round(10*time.Millisecond))
+	if took > 5*time.Second {
+		t.Errorf("%s: the safe state took %s", what, took)
+	}
+	if left != "" {
+		t.Errorf("%s: still connected when the jig said it was safe: %s", what, left)
+	}
+	if len(out.SafeState) == 0 {
+		t.Errorf("%s: no safe state reported", what)
+	}
+	for _, d := range out.SafeState {
+		if !d.Safe {
+			t.Errorf("%s: %+v", what, d)
+		}
+	}
+}
+
+func TestBluetoothIsSafeWithinFiveSeconds(t *testing.T) {
+	c := connect(t)
+	j := c.Take()
+	t.Cleanup(func() { j.Op("hold.release", "") })
+	testfw(t, j, "ble-serve")
+	freshBoot(t, j)
+	addr := ask(t, j, "ble-serve a", `ble serving a as ([0-9a-f:]{17})`, 10*time.Second)[0]
+	for i := 1; i <= 5; i++ {
+		bleConnect(t, j, addr, nil)
+		if connectedDevices(t) == "" {
+			t.Fatal("BlueZ shows no link after ble.connect")
+		}
+		release(t, j, fmt.Sprintf("link %d", i))
+		j = c.Take()
+	}
+
+	// The run ends while BlueZ connects.
+	got := make(chan jigtest.Reply, 1)
+	go func() { got <- j.Op("ble.connect", fmt.Sprintf(`{"address":%q,"timeout_ms":30000}`, addr)) }()
+	jigtest.Eventually(t, "the board is found", func() bool {
+		return strings.Contains(strings.ToLower(command(t, "bluetoothctl", "devices")), strings.ToLower(addr))
+	})
+	release(t, j, "during a connect")
+	r := <-got
+	t.Logf("the connect: %s", r.Body)
+	time.Sleep(3 * time.Second)
+	if left := connectedDevices(t); left != "" {
+		t.Errorf("a link came up after the run ended: %s", left)
 	}
 }

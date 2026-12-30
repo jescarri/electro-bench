@@ -63,8 +63,12 @@ mapfile -t branches < <(
   git for-each-ref --format='%(refname:short)' refs/heads/sdlc/ refs/remotes/origin/sdlc/ 2>/dev/null |
     awk '{ sub(/^origin\//, ""); if (!seen[$0]++) print }'
 )
-branch_ref() { # prefer local ref, else origin
-  if git rev-parse -q --verify "refs/heads/$1" >/dev/null; then echo "$1"; else echo "origin/$1"; fi
+# The local branch only when it holds everything that GitHub's has, or GitHub has none: the gate sees GitHub's copy.
+branch_ref() {
+  local here="refs/heads/$1" there="refs/remotes/origin/$1"
+  if ! git rev-parse -q --verify "$there" >/dev/null; then echo "$here"
+  elif git rev-parse -q --verify "$here" >/dev/null && git merge-base --is-ancestor "$there" "$here"; then echo "$here"
+  else echo "$there"; fi
 }
 
 # All known work item ids.

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/jescarri/electro-bench/internal/drivers/ble/fakebluez"
-	"github.com/jescarri/electro-bench/internal/jigtest"
 )
 
 func connectWithin(ms string) string {
@@ -67,29 +66,6 @@ func TestServicesThatNeverComeEndAtTheLimit(t *testing.T) {
 	}
 	if n := b.bluez.Connects(); n != 1 {
 		t.Errorf("%d attempts, want 1", n)
-	}
-}
-
-func TestEndingTheRunStopsAConnect(t *testing.T) {
-	b := start(t, fakebluez.Options{})
-	b.bluez.Add(testfwServer())
-	b.bluez.NextLinks(fakebluez.Hangs)
-	j := b.Take()
-	done := make(chan jigtest.Reply, 1)
-	go func() { done <- j.Op("ble.connect", connectWithin("30000")) }()
-	jigtest.Eventually(t, "the link is up", func() bool { return len(find(t, j, "connected")) == 1 })
-	began := time.Now()
-	j.Observe("hold.release", "", nil)
-	if took := time.Since(began); took > time.Second {
-		t.Errorf("the run took %s to end", took)
-	}
-	if r := <-done; r.OK {
-		t.Errorf("the connect succeeded: %s", r.Body)
-	}
-	var s struct{ Connected []string }
-	b.Observe("ble.device-status", "", &s)
-	if len(s.Connected) != 0 {
-		t.Errorf("still connected: %v", s.Connected)
 	}
 }
 

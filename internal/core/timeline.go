@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 )
@@ -24,7 +24,6 @@ type Event struct {
 const (
 	indexEvery  = 256
 	maxObserved = 4 << 10 // larger observations are left out of the timeline
-	minSecret   = 4       // shorter secrets are only replaced in their own fields
 )
 
 var errTimelineClosed = errors.New("the timeline is closed")
@@ -41,7 +40,8 @@ type timeline struct {
 	index   []int64 // offset of every indexEvery-th event
 	secrets []string
 	changed chan struct{} // closed and replaced on every change
-	closed  bool
+	closed  bool          // the run has ended
+	readers int
 }
 
 func newTimeline(f *os.File, clock Clock) *timeline {
@@ -51,8 +51,8 @@ func newTimeline(f *os.File, clock Clock) *timeline {
 func (t *timeline) hide(secrets []string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for _, s := range secrets {
-		if len(s) >= minSecret {
+	for _, s := range hideable(secrets) {
+		if !slices.Contains(t.secrets, s) {
 			t.secrets = append(t.secrets, s)
 		}
 	}
@@ -92,8 +92,10 @@ func (t *timeline) append(source, typ string, data map[string]any) (int64, error
 }
 
 // scrubbed replaces the values of this run's secrets wherever they turn up, such as in an error message.
-func (t *timeline) scrubbed(data map[string]any) map[string]any {
-	if len(t.secrets) == 0 || data == nil {
+func (t *timeline) scrubbed(data map[string]any) map[string]any { return scrubMap(data, t.secrets) }
+
+func scrubMap(data map[string]any, secrets []string) map[string]any {
+	if len(secrets) == 0 || data == nil {
 		return data
 	}
 	b, err := json.Marshal(data)
@@ -106,7 +108,7 @@ func (t *timeline) scrubbed(data map[string]any) map[string]any {
 	if dec.Decode(&v) != nil {
 		return data
 	}
-	return scrubValue(v, t.secrets).(map[string]any)
+	return scrubValue(v, secrets).(map[string]any)
 }
 
 func scrubValue(v any, secrets []string) any {
@@ -125,6 +127,7 @@ func scrubValue(v any, secrets []string) any {
 	return v
 }
 
+// close ends the timeline. Its file stays open until the last reader has released it.
 func (t *timeline) close() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -134,7 +137,30 @@ func (t *timeline) close() error {
 	t.closed = true
 	close(t.changed)
 	t.changed = make(chan struct{})
-	return t.f.Sync()
+	err := t.f.Sync()
+	if t.readers == 0 {
+		err = errors.Join(err, t.f.Close())
+	}
+	return err
+}
+
+// open keeps the file open for a reader until release is called. It returns false when the file is closed already.
+func (t *timeline) open() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed && t.readers == 0 {
+		return false
+	}
+	t.readers++
+	return true
+}
+
+func (t *timeline) release() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.readers--; t.closed && t.readers == 0 {
+		_ = t.f.Close() // close has written it to the disk
+	}
 }
 
 // watch returns a channel that closes when something changes, and whether the timeline has ended.
@@ -182,6 +208,13 @@ func readEvents(r io.Reader, skip int64, limit int) ([]Event, error) {
 	return events, nil
 }
 
+// hidden returns the secrets that this run hides.
+func (t *timeline) hidden() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.secrets)
+}
+
 // brief makes an observation fit for the timeline.
 func brief(observed any) any {
 	b, err := json.Marshal(observed)
@@ -189,14 +222,4 @@ func brief(observed any) any {
 		return observed
 	}
 	return map[string]any{"left_out_bytes": len(b)}
-}
-
-// scrub removes secret values from a text, such as an error message of an outside program.
-func scrub(text string, secrets []string) string {
-	for _, s := range secrets {
-		if s != "" {
-			text = strings.ReplaceAll(text, s, redacted)
-		}
-	}
-	return text
 }

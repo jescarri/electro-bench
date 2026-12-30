@@ -241,3 +241,27 @@ Agreed with jescarri on 2026-12-29:
 ## Deviations
 
 <!-- Filled during build: when implementation departs from this plan, record it here in the same commit. -->
+
+- A3: `test/scripts/run.py` is added: it runs the script tests four at a time, because the install test alone takes 20 s.
+- A5: an install that is repeated within 90 seconds of a failed one confirms the network change that is still counting down. Without that, the Pi would undo it after a
+  successful install.
+- B2, B3: a chunk of serial output takes its run along when it arrives, instead of a look-up by time later. The result is the same, and it does not depend on the clock.
+- C2: the recorder keeps at least the last 4 KB as context, not only the longest secret − 1, so that a secret given while the board already prints it is seen too. It also remembers
+  where it hid the rest of an ended run's secret, because a `serial.wait` can match there after that run's secrets are forgotten.
+- C2: `test/browser/check.sh` gives its password on standard input too, as the skill now says.
+- D2: a failed undo is on the timeline too: the `internet` event has `unknown` when the jig cannot tell what is open.
+- D3: `ETIMEDOUT` from the kernel counts as "no answer in time". Two hooks are added for the tests, `Options.Lookup` and `Options.Connect`, because no test can make the kernel give most of the
+  jig's errors.
+- E2, E4: `mqtt.subscribe` waits for the end of the access point on which the broker ran when it began, also after an `mqtt.stop`. While the broker restarts, `mqtt.publish` and a new
+  `mqtt.subscribe` get the jig error `mqtt_restarting`.
+- E5: mosquitto cuts each line of its log at 999 bytes, so a line of 64 KB cannot come, and the limit in `proc.go` stays. A client whose ID is longer than about 950 bytes is shown with the start of
+  its ID and without its user; two such clients with the same start cannot be told apart. The broker's lines are read with their spaces (`proc.StartExact`), because a padded ID could
+  otherwise imitate the end of a line.
+- F: `received` closes a channel when BlueZ leaves the bus, instead of counting. It also ends the attempt at once, where a count would only show after the time limit.
+- F: the check for the end of the run is after the rest of a dropped link, not at the top of the loop, so that the attempt is not counted.
+- E, from the reviews: a new address that goes again during the restart no longer ends the session: the broker comes back for the board only (R18). `mqtt.status` has `starting`.
+- A, from the reviews: `net-rollback.sh` has `extend`, and `confirm` fails when the change was undone already.
+- D, from the reviews: a redirect to another device does not carry `secret_headers`.
+- `internal/jigtest/jigtest.go` did not have to change: the tests have their own helpers.
+- C, from the verifier: `serial.wait` works off the recorder's queue without ending the line that is being printed.
+- The "reference only adds" check of N2 holds for fields. Four descriptions were reworded.

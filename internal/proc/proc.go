@@ -28,8 +28,12 @@ func (f *Failed) Unwrap() error { return f.Err }
 const tailLines = 6
 
 // Run runs a program until it ends and passes on every line it prints. A carriage return ends a line too,
-// as in progress bars. When ctx ends, the program and everything it started are killed. env adds to the environment.
+// as in progress bars. Lines come without spaces around them, and empty ones not at all. When ctx ends, the program and everything it started are killed. env adds to the environment.
 func Run(ctx context.Context, program string, args []string, line func(string), env ...string) error {
+	return run(ctx, program, args, line, strings.TrimSpace, env...)
+}
+
+func run(ctx context.Context, program string, args []string, line func(string), clean func(string) string, env ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -50,7 +54,7 @@ func Run(ctx context.Context, program string, args []string, line func(string), 
 		sc := bufio.NewScanner(r)
 		sc.Split(splitLines)
 		for sc.Scan() {
-			text := strings.TrimSpace(sc.Text())
+			text := clean(sc.Text())
 			if text == "" {
 				continue
 			}

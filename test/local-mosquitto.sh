@@ -33,8 +33,13 @@ for p in $(apt-cache depends mosquitto | awk '$1 == "Depends:" && $2 ~ /^lib/ { 
 done
 for d in "$work"/debs/*.deb; do dpkg-deb -x "$d" "$work/root"; done
 
-libs=$(dirname "$(find "$work/root/usr/lib" -name 'libwebsockets.so*' -print -quit)")
-missing=$(LD_LIBRARY_PATH=$libs ldd "$work/root/usr/sbin/mosquitto" | awk '/not found/ { print $1 }')
+# Every folder with an unpacked library, relative to the root. None when all of them were installed already.
+mapfile -t folders < <(find "$work/root" -name 'lib*.so*' -printf '%P\n' | xargs -r -d '\n' dirname | sort -u)
+path_under() { # the folders as a library path under $1
+	local IFS=:
+	echo "${folders[*]/#/$1/}"
+}
+missing=$(LD_LIBRARY_PATH=$(path_under "$work/root") ldd "$work/root/usr/sbin/mosquitto" | awk '/not found/ { print $1 }')
 [ -z "$missing" ] || { echo "libraries still missing: $missing" >&2; exit 1; }
 
 rm -rf "$dest"
@@ -42,7 +47,7 @@ mkdir -p "$dest"
 mv "$work/root" "$dest/root"
 cat >"$dest/mosquitto" <<EOF
 #!/bin/sh
-LD_LIBRARY_PATH='$dest/root${libs#"$work/root"}' exec '$dest/root/usr/sbin/mosquitto' "\$@"
+LD_LIBRARY_PATH='$(path_under "$dest/root")' exec '$dest/root/usr/sbin/mosquitto' "\$@"
 EOF
 chmod +x "$dest/mosquitto"
 echo "unpacked: $dest/mosquitto"

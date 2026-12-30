@@ -11,6 +11,8 @@ Every answer is an observation or a jig error, never both:
     {"ok": true,  "observed": {...}, "at": "<time>", "run": "<id>"}
     {"ok": false, "error": {"code": "...", "reason": "...", "retryable": false}}
 
+Either may also have `warnings`, a list of texts about the request, such as a secret that is too short to be hidden everywhere.
+
 A jig error says why the jig could not act. It never describes the firmware: what the board did is always an observation.
 HTTP statuses and CLI exit codes:
 
@@ -24,6 +26,16 @@ HTTP statuses and CLI exit codes:
 
 **Needs the hold**: only the client holding the jig may use the operation (`jig hold take`; the CLI sends the run ID for you).
 **Job**: the operation returns a job at once; `jig job wait` gives its result. **Stream**: one JSON object per line until it ends.
+
+**Secrets**: the value of a field marked `secret` is replaced by `[secret]` in the service log and on the run's timeline, also where it turns
+up later in that run. So are the headers Authorization, Proxy-Authorization, Cookie and Set-Cookie of `wifi.http`, in requests and responses.
+Give secrets with `--input -`, as JSON on standard input: other users of your machine can see the flags of a command. These are **not hidden**:
+
+- a secret of fewer than 4 bytes, outside its own field: the answer has a warning;
+- a secret of an earlier run that the board prints again, such as a password it has stored: the jig keeps no secrets after a run;
+- a secret in another form, such as hex or base64, whether the board prints it or you give it;
+- a secret in the address or the body of a `wifi.http` request, unless it was also given as a secret in the run;
+- anything in the raw serial log of the run's record, which has what the board printed, unchanged.
 
 Two routes are not operations: `PUT /v1/bundles` uploads a bundle (`jig bundle upload`), and `GET /v1/runs/<id>/record`
 downloads a run's record (`jig run record`).
@@ -80,7 +92,7 @@ Observed:
 | Field | Type | | Description |
 | --- | --- | --- | --- |
 | `address` | string |  |  |
-| `attempts` | integer |  | links it took; each that dropped before is on the timeline as link_dropped |
+| `attempts` | integer |  | links it took; each that dropped before is on the timeline as link_dropped. An error has it in its details, with the phase that the last attempt was in |
 | `services` | list |  |  |
 | `services[].characteristics` | list |  |  |
 | `services[].characteristics[].flags` | list of string |  | what the board allows, such as read, write, write-without-response, notify, indicate |
@@ -708,7 +720,8 @@ Observed:
 
 | Field | Type | | Description |
 | --- | --- | --- | --- |
-| `expires_at` | time |  |  |
+| `ending` | boolean |  | the run is ending: nobody can use the jig until that is done |
+| `expires_at` | time |  | when the hold ends without another operation; absent while the run ends |
 | `held` | boolean |  |  |
 | `holder` | string |  |  |
 | `since` | time |  |  |
@@ -893,6 +906,7 @@ Observed:
 | Field | Type | | Description |
 | --- | --- | --- | --- |
 | `agent` | string |  |  |
+| `agent_reachable` | boolean |  | false while the Ethernet side has no address |
 | `agent_user` | string |  |  |
 | `board` | string |  |  |
 | `board_user` | string |  |  |
@@ -901,12 +915,14 @@ Observed:
 | `clients[].id` | string |  |  |
 | `clients[].since` | time |  |  |
 | `clients[].user` | string |  |  |
+| `jig_client_connected` | boolean |  | false while the jig's own client has lost the broker, so that the timeline misses messages; it connects again by itself |
 | `last_error` | object |  | why the broker ended by itself, if it did |
 | `last_error.code` | string |  |  |
 | `last_error.details` | object |  |  |
 | `last_error.reason` | string |  |  |
 | `last_error.retryable` | boolean |  |  |
 | `running` | boolean |  |  |
+| `starting` | boolean |  | true while the broker starts, such as again for a new Ethernet address; every client then has to connect again |
 
 ### mqtt.stop
 
@@ -924,7 +940,7 @@ Observed:
 
 ### mqtt.subscribe
 
-Receive the messages on a topic filter as they arrive, until a count or a time limit.
+Receive the messages on a topic filter as they arrive, until a count or a time limit. It goes on through mqtt.stop and a restart, and ends with an error when the broker fails or the access point ends.
 
 `jig mqtt subscribe` · `POST /v1/ops/mqtt.subscribe` · Stream.
 
@@ -986,7 +1002,7 @@ Observed:
 | --- | --- | --- | --- |
 | `runs` | list |  |  |
 | `runs[].bundles` | list of string |  | IDs of the bundles uploaded or flashed |
-| `runs[].end_reason` | string |  | released, expired, service_stopped or service_crashed |
+| `runs[].end_reason` | string |  | released, expired, client_gone (the client left while its run started), service_stopped or service_crashed |
 | `runs[].ended` | time |  |  |
 | `runs[].holder` | string |  |  |
 | `runs[].jig_version` | string |  |  |
@@ -1163,6 +1179,7 @@ Observed:
 | `devices[].mac` | string |  |  |
 | `devices[].since` | time |  |  |
 | `internet` | boolean |  |  |
+| `internet_unknown` | boolean |  | true when a failure left the jig unsure whether the board reaches the internet; internet is true while any part of the way there may be open |
 | `network` | string |  |  |
 | `ssid` | string |  |  |
 
@@ -1178,9 +1195,10 @@ Input:
 | --- | --- | --- | --- |
 | `body` | string |  | text to send |
 | `body_base64` | string |  | bytes to send, instead of body |
-| `headers` | object |  |  |
+| `headers` | object |  | headers to send. A login or a key belongs in secret_headers |
 | `method` | string |  | default GET |
 | `no_redirect` | boolean |  | return a redirect instead of following it; followed redirects are checked like the first address |
+| `secret_headers` | object | secret | more headers, whose values are treated as secrets. A redirect to another device does not take them along |
 | `timeout_ms` | integer |  | up to 60000; default 10000 |
 | `url` | string | required | http:// or https:// address of a device on the test WiFi, such as http://192.168.4.1/ |
 
@@ -1293,6 +1311,7 @@ Observed:
 | `access_point.devices[].mac` | string |  |  |
 | `access_point.devices[].since` | time |  |  |
 | `access_point.internet` | boolean |  |  |
+| `access_point.internet_unknown` | boolean |  | true when a failure left the jig unsure whether the board reaches the internet; internet is true while any part of the way there may be open |
 | `access_point.network` | string |  |  |
 | `access_point.ssid` | string |  |  |
 | `client` | object |  |  |

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
@@ -63,10 +64,9 @@ func confined(t *testing.T, program string) {
 
 // accessPoint is a driver that offers an access point on 127.0.0.1, switched by fakeap.on and fakeap.off.
 type accessPoint struct {
-	mu       sync.Mutex
-	on       bool
-	watchers map[int]func()
-	next     int
+	mu    sync.Mutex
+	ended chan struct{} // nil while it is off
+	slow  bool          // the next question takes half a second
 }
 
 func (*accessPoint) Name() string                       { return "fakeap" }
@@ -77,58 +77,60 @@ func (a *accessPoint) Start(_ context.Context, c *core.Core) error {
 	return nil
 }
 
-func (a *accessPoint) AccessPoint() (netip.Addr, error) {
+func (a *accessPoint) AccessPoint() (netip.Addr, <-chan struct{}, error) {
+	a.mu.Lock()
+	slow := a.slow
+	a.slow = false
+	a.mu.Unlock()
+	if slow {
+		time.Sleep(500 * time.Millisecond)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.on {
-		return netip.Addr{}, core.Refuse("wifi_mode", false, "The WiFi is in mode off; this needs mode access_point.").With("mode", "off")
+	if a.ended == nil {
+		return netip.Addr{}, nil, core.Refuse("wifi_mode", false, "The WiFi is in mode off; this needs mode access_point.").With("mode", "off")
 	}
-	return netip.MustParseAddr("127.0.0.1"), nil
-}
-
-func (a *accessPoint) OnAccessPointEnd(f func()) func() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.watchers == nil {
-		a.watchers = map[int]func(){}
-	}
-	a.next++
-	id := a.next
-	a.watchers[id] = f
-	return func() { a.mu.Lock(); defer a.mu.Unlock(); delete(a.watchers, id) }
+	return netip.MustParseAddr("127.0.0.1"), a.ended, nil
 }
 
 func (a *accessPoint) set(on bool) {
 	a.mu.Lock()
-	was := a.on
-	a.on = on
-	var tell []func()
-	for _, f := range a.watchers {
-		tell = append(tell, f)
-	}
-	a.mu.Unlock()
-	if was && !on {
-		for _, f := range tell {
-			go f()
-		}
+	defer a.mu.Unlock()
+	switch {
+	case on && a.ended == nil:
+		a.ended = make(chan struct{})
+	case !on && a.ended != nil:
+		close(a.ended)
+		a.ended = nil
 	}
 }
 
 func (a *accessPoint) Operations() []core.Operation {
 	return []core.Operation{
 		core.Op("fakeap.on", "Start the access point.", func(context.Context, *core.Call, struct{}) (struct{}, error) { a.set(true); return struct{}{}, nil }, core.Hold),
+		core.Op("fakeap.slow", "Answer the next question late.", func(context.Context, *core.Call, struct{}) (struct{}, error) {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			a.slow = true
+			return struct{}{}, nil
+		}, core.Hold),
 		core.Op("fakeap.off", "Stop it.", func(context.Context, *core.Call, struct{}) (struct{}, error) { a.set(false); return struct{}{}, nil }, core.Hold),
 	}
 }
 
+// freePort returns a port below those that the system gives out itself: a test uses its port again after a stop, and another
+// program may have got it meanwhile.
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		port := 20000 + rand.IntN(12000)
+		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			_ = l.Close()
+			return port
+		}
 	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port")
+	return 0
 }
 
 type logBuffer struct {
@@ -153,6 +155,11 @@ type bench struct {
 // startBench runs the service with the broker driver and a fake access point, and takes the jig.
 func startBench(t *testing.T) *bench {
 	t.Helper()
+	return startBenchWith(t, nil)
+}
+
+func startBenchWith(t *testing.T, change func(*mqtt.Options)) *bench {
+	t.Helper()
 	// In a folder of its own name, which the AppArmor rule names (see confined).
 	dir, err := os.MkdirTemp("", "jig-mqtt-")
 	if err != nil {
@@ -165,6 +172,9 @@ func startBench(t *testing.T) *bench {
 	confined(t, program)
 	opts := mqtt.Options{Mosquitto: program, Dir: filepath.Join(dir, "mqtt"), BoardPort: bp, AgentListen: fmt.Sprintf("127.0.0.1:%d", ap),
 		InternalPort: freePort(t), Log: slog.New(slog.NewTextHandler(log, nil))}
+	if change != nil {
+		change(&opts)
+	}
 	j := jigtest.Start(t, core.Options{Log: opts.Log}, &accessPoint{}, mqtt.New(opts))
 	return &bench{Jig: j.Take(), dir: opts.Dir, board: fmt.Sprintf("127.0.0.1:%d", bp), agent: fmt.Sprintf("127.0.0.1:%d", ap), log: log}
 }
@@ -458,6 +468,14 @@ func TestPasswordsStayOutOfArgumentsLogsAndRecords(t *testing.T) {
 // brokerPID finds the mosquitto that uses a configuration folder.
 func brokerPID(t *testing.T, dir string) int {
 	t.Helper()
+	if pid := findBroker(dir); pid != 0 {
+		return pid
+	}
+	t.Fatal("no mosquitto runs")
+	return 0
+}
+
+func findBroker(dir string) int {
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
 		var pid int
@@ -469,6 +487,12 @@ func brokerPID(t *testing.T, dir string) int {
 			return pid
 		}
 	}
-	t.Fatal("no mosquitto runs")
 	return 0
+}
+
+// waitSubscribed waits until an mqtt.subscribe that a test has started is under way.
+func waitSubscribed(t *testing.T, b *bench) {
+	t.Helper()
+	jigtest.Eventually(t, "a subscription", func() bool { return strings.Contains(b.log.String(), "operation=mqtt.subscribe") })
+	time.Sleep(50 * time.Millisecond)
 }

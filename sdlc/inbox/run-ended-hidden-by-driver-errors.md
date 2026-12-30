@@ -7,6 +7,5 @@ so an agent is told that the WiFi or the broker failed:
 
 - `wifi.ap-start`: `internal/drivers/wifi/ap.go:123`
 - `wifi.join`: `failed` in `internal/drivers/wifi/client.go`
-- `mqtt.start`: `internal/drivers/mqtt/mqtt.go:217`
 
-`wifi.scan` has the same fault and is fixed in `0003-review-leftovers` (R11).
+`wifi.scan` and `mqtt.start` had the same fault and are fixed in `0003-review-leftovers` (R11, R12).

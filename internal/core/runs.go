@@ -8,73 +8,78 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 )
+
+// RunRef is the run that went on at one moment, or none. What a driver adds through it goes to that run only: it is
+// dropped when there was no run, and once that run has ended.
+type RunRef struct {
+	core *Core
+	run  *run
+}
+
+// CurrentRun returns the run that is going on now.
+func (c *Core) CurrentRun() RunRef {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return RunRef{c, c.run}
+}
 
 // Event puts something a driver did or saw on the current run's timeline. Without a run it is dropped.
 func (c *Core) Event(source, typ string, data map[string]any) {
-	c.mu.Lock()
-	r := c.run
-	c.mu.Unlock()
-	if r == nil {
+	c.CurrentRun().Event(source, typ, data)
+}
+
+// Event puts something a driver did or saw on the run's timeline.
+func (r RunRef) Event(source, typ string, data map[string]any) {
+	if r.run == nil {
 		return
 	}
-	if _, err := r.tl.append(source, typ, data); err != nil && !errors.Is(err, errTimelineClosed) {
-		c.log.Error("an event is missing on the timeline", "source", source, "type", typ, "error", err)
+	if _, err := r.run.tl.append(source, typ, data); err != nil && !errors.Is(err, errTimelineClosed) {
+		r.core.log.Error("an event is missing on the timeline", "source", source, "type", typ, "error", err)
 	}
 }
 
-// Secrets returns the secret values that clients sent during the current run. What a driver reports as text is
+// Secrets returns the secret values that clients sent during the run so far. What a driver reports as text is
 // scrubbed on the timeline; this is for what it reports in another form.
-func (c *Core) Secrets() []string {
-	c.mu.Lock()
-	r := c.run
-	c.mu.Unlock()
-	if r == nil {
+func (r RunRef) Secrets() []string {
+	if r.run == nil {
 		return nil
 	}
-	r.tl.mu.Lock()
-	defer r.tl.mu.Unlock()
-	return slices.Clone(r.tl.secrets)
+	return r.run.tl.hidden()
 }
-
-// Redacted stands for a secret on the timeline.
-const Redacted = redacted
 
 var recordFile = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
-// Record appends raw bytes to a file in the current run's record, such as a serial log. It returns the run's
-// ID and the offset the bytes start at. Without a run nothing is written and the ID is empty.
-func (c *Core) Record(name string, p []byte) (runID string, offset int64, err error) {
+// Record appends raw bytes to a file in the run's record, such as a serial log. It returns the run's ID and the
+// offset the bytes start at. Without a run nothing is written and the ID is empty.
+func (r RunRef) Record(name string, p []byte) (runID string, offset int64, err error) {
 	if !recordFile.MatchString(name) {
 		return "", 0, Broken("internal", "bad record file name %q", name)
 	}
-	c.mu.Lock()
-	r := c.run
-	c.mu.Unlock()
-	if r == nil {
+	if r.run == nil {
 		return "", 0, nil
 	}
-	r.filesMu.Lock()
-	defer r.filesMu.Unlock()
-	if r.files == nil {
-		return "", 0, nil // the run just ended
+	r.run.filesMu.Lock()
+	defer r.run.filesMu.Unlock()
+	if r.run.files == nil {
+		return "", 0, nil // the run has ended
 	}
-	f := r.files[name]
+	f := r.run.files[name]
 	if f == nil {
-		if f, err = c.store.open(filepath.Join(c.store.runDir(r.info.ID), name), os.O_CREATE|os.O_RDWR, 0o600); err != nil {
+		store := r.core.store
+		if f, err = store.open(filepath.Join(store.runDir(r.run.info.ID), name), os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 			return "", 0, err
 		}
-		r.files[name] = f
+		r.run.files[name] = f
 	}
 	if offset, err = f.Seek(0, io.SeekEnd); err != nil {
 		return "", 0, err
 	}
 	_, err = f.Write(p)
-	return r.info.ID, offset, err
+	return r.run.info.ID, offset, err
 }
 
-// ReadRecord reads back bytes that Record wrote during the current run.
+// ReadRecord reads back bytes that RunRef.Record wrote during the current run.
 func (c *Core) ReadRecord(runID, name string, offset int64, p []byte) (int, error) {
 	c.mu.Lock()
 	r := c.run
@@ -130,7 +135,10 @@ func (c *Core) timelineOf(id string) (string, *timeline, func(), error) {
 	r := c.run
 	c.mu.Unlock()
 	if r != nil && (id == "" || id == r.info.ID) {
-		return r.info.ID, r.tl, func() {}, nil
+		if r.tl.open() {
+			return r.info.ID, r.tl, r.tl.release, nil
+		}
+		id = r.info.ID // the run ended just now: read what it saved
 	}
 	if id == "" {
 		return "", nil, nil, NotFound("no_run", "There is no current run; name one from run.list.")

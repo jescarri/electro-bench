@@ -15,6 +15,7 @@ check-scripts:
 	@python3 test/fullrun/recordcheck_test.py --quiet
 	@python3 test/fullrun/n3check_test.py --quiet
 	@python3 sdlc/hooks/pr-base_test.py --quiet
+	@python3 test/scripts/run.py
 	@echo "scripts: ok"
 
 # Covers formatting, go vet and the linters, for normal code and for the tests that run on the Pi.

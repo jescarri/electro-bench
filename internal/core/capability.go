@@ -7,10 +7,9 @@ import (
 // AccessPoint is what a driver that runs the test WiFi's access point offers to drivers that need it, such as the
 // broker, which do not know that driver.
 type AccessPoint interface {
-	// AccessPoint returns the Pi's address on the running access point, or a refusal that names the current mode.
-	AccessPoint() (netip.Addr, error)
-	// OnAccessPointEnd calls f, from another goroutine, each time access point mode ends. The returned function stops that.
-	OnAccessPointEnd(f func()) (cancel func())
+	// AccessPoint returns the Pi's address on the running access point and a channel that closes when that access point
+	// ends, or a refusal that names the current mode.
+	AccessPoint() (addr netip.Addr, ended <-chan struct{}, err error)
 }
 
 // ConnectedBoard is what the board driver offers to drivers whose work depends on the board's chip, such as

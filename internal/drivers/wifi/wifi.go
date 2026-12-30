@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jescarri/electro-bench/internal/core"
 )
@@ -47,6 +49,12 @@ type Options struct {
 	ProxyListen string
 	Tokens      Tokens
 	Log         *slog.Logger
+	// Lookup finds the IPv4 addresses of a device's name; default the Pi's resolver.
+	Lookup func(ctx context.Context, name string) ([]netip.Addr, error)
+	// Connect opens a connection to a device with the dialer that is set up for it; default the dialer itself.
+	Connect func(ctx context.Context, dialer *net.Dialer, address string) (net.Conn, error)
+	// StepLimit is how long one step of a change to the Pi's network may take; default 5 s.
+	StepLimit time.Duration
 }
 
 // Driver implements core.Driver.
@@ -64,9 +72,6 @@ type Driver struct {
 	ap        *accessPoint
 	station   *station
 	lastError *core.Error // why the WiFi went off by itself
-
-	watchers map[int]func() // see OnAccessPointEnd
-	nextID   int
 }
 
 // New returns the driver.
@@ -121,6 +126,19 @@ func New(opts Options) *Driver {
 	}
 	if opts.Resolvers == nil {
 		opts.Resolvers = func() ([]string, error) { return resolvers("/etc/resolv.conf") }
+	}
+	if opts.Lookup == nil {
+		opts.Lookup = func(ctx context.Context, name string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip4", name)
+		}
+	}
+	if opts.Connect == nil {
+		opts.Connect = func(ctx context.Context, dialer *net.Dialer, address string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp4", address)
+		}
+	}
+	if opts.StepLimit == 0 {
+		opts.StepLimit = 5 * time.Second
 	}
 	return &Driver{opts: opts, mode: modeOff}
 }
@@ -206,6 +224,9 @@ func (d *Driver) off(ctx context.Context, why string) error {
 	d.mu.Lock()
 	mode, ap, st := d.mode, d.ap, d.station
 	d.mode, d.ap, d.station = modeOff, nil, nil
+	if ap != nil {
+		close(ap.ended)
+	}
 	d.mu.Unlock()
 	if ap != nil {
 		ap.stop()
@@ -218,45 +239,24 @@ func (d *Driver) off(ctx context.Context, why string) error {
 	if mode != modeOff {
 		d.event("off", map[string]any{"mode": mode, "why": why})
 	}
-	if mode == modeAP {
-		d.mu.Lock()
-		var tell []func()
-		for _, f := range d.watchers {
-			tell = append(tell, f)
-		}
-		d.mu.Unlock()
-		for _, f := range tell {
-			go f()
-		}
-	}
 	return err
 }
 
 // AccessPoint implements core.AccessPoint.
-func (d *Driver) AccessPoint() (netip.Addr, error) {
+func (d *Driver) AccessPoint() (netip.Addr, <-chan struct{}, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.ap == nil {
-		return netip.Addr{}, refuse(d.mode, modeAP)
+		return netip.Addr{}, nil, refuse(d.mode, modeAP)
 	}
-	return d.ap.address, nil
+	return d.ap.address, d.ap.ended, nil
 }
 
-// OnAccessPointEnd implements core.AccessPoint.
-func (d *Driver) OnAccessPointEnd(f func()) func() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.watchers == nil {
-		d.watchers = map[int]func(){}
-	}
-	d.nextID++
-	id := d.nextID
-	d.watchers[id] = f
-	return func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		delete(d.watchers, id)
-	}
+// step runs one command of a change to the Pi's network, for a limited time.
+func (d *Driver) step(ctx context.Context, program string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.opts.StepLimit)
+	defer cancel()
+	return d.opts.System.Command(ctx, program, args...)
 }
 
 // restoreNetwork removes what the modes changed in the Pi's network, also after a crash of the service.
@@ -275,7 +275,7 @@ func (d *Driver) restoreNetwork(ctx context.Context) error {
 	}
 	if sys.HasInterface(d.opts.Interface) {
 		for _, args := range [][]string{{"addr", "flush", "dev", d.opts.Interface}, {"link", "set", d.opts.Interface, "down"}} {
-			if out, err := sys.Command(ctx, "ip", args...); err != nil {
+			if out, err := d.step(ctx, "ip", args...); err != nil {
 				errs = append(errs, fmt.Errorf("ip %s: %w %s", strings.Join(args, " "), err, out))
 			}
 		}
@@ -371,7 +371,7 @@ func (d *Driver) turnOff(ctx context.Context, _ *core.Call, _ struct{}) (offOut,
 	d.mu.Lock()
 	mode := d.mode
 	d.mu.Unlock()
-	return offOut{mode}, d.off(ctx, "requested")
+	return offOut{mode}, d.off(context.WithoutCancel(ctx), "requested") // also when the client leaves
 }
 
 // Operations implements core.Driver.

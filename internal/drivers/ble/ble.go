@@ -57,6 +57,7 @@ type Driver struct {
 	conn      *dbus.Conn
 	device    *device
 	client    *client
+	gone      chan struct{}            // closed, and replaced, when BlueZ leaves the bus
 	connected map[dbus.ObjectPath]bool // devices BlueZ reports connected
 	starting  map[string]int           // scans, connections and device starts that run, for the radio
 }
@@ -69,7 +70,7 @@ func New(opts Options) *Driver {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	return &Driver{opts: opts, turns: newTurns(), connected: map[dbus.ObjectPath]bool{}, starting: map[string]int{}}
+	return &Driver{opts: opts, turns: newTurns(), gone: make(chan struct{}), connected: map[dbus.ObjectPath]bool{}, starting: map[string]int{}}
 }
 
 // Name implements core.Driver.
@@ -166,8 +167,8 @@ func bluezError(err error) *core.Error {
 		switch e.Name {
 		case "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner":
 			return core.Fail("ble_bluez_stopped", "BlueZ (bluetoothd) does not run on the Pi. Start it with systemctl start bluetooth.")
-		case "org.freedesktop.DBus.Error.NoReply":
-			return core.Fail("ble_failed", "BlueZ did not answer within %s.", callLimit)
+		case "org.freedesktop.DBus.Error.NoReply": // from the bus, when BlueZ goes before it answers; the jig's own limit is DeadlineExceeded
+			return core.Fail("ble_bluez_stopped", "BlueZ (bluetoothd) stopped before it answered the jig. If it does not run, start it with systemctl start bluetooth.")
 		}
 		if blocked(e) {
 			return blockedError()
@@ -352,6 +353,8 @@ func (d *Driver) received(m *dbus.Message) {
 		if bluezStopped(m.Body) {
 			d.mu.Lock()
 			d.connected = map[dbus.ObjectPath]bool{}
+			close(d.gone)
+			d.gone = make(chan struct{})
 			d.mu.Unlock()
 		}
 	case iObjects + ".InterfacesAdded":

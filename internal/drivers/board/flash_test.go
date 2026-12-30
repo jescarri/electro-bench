@@ -26,6 +26,10 @@ mkdir "$TMPDIR/_MEI$$" && echo "$TMPDIR" >> "$dir/tmp" # the real one unpacks it
 step=other
 for a in "$@"; do case $a in flash-id | erase-flash | write-flash) step=$a ;; esac; done
 echo "esptool v5.7.0"
+if [[ -e $dir/$step.child ]]; then # outlives a kill, with esptool's output still open
+  setsid bash -c 'touch "$0/child-runs"; exec sleep 2' "$dir" &
+  while [[ ! -e $dir/child-runs ]]; do sleep 0.01; done
+fi
 if [[ -e $dir/$step.hang ]]; then echo "Connecting...."; echo $$ > "$dir/pid"; mv "$dir/pid" "$dir/hanging"; exec sleep 60; fi
 if [[ -e $dir/$step.fail ]]; then
   printf 'Connecting....\n\nA fatal error occurred: Failed to connect to ESP8266: No serial data received.\n' >&2

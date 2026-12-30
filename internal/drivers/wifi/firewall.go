@@ -97,7 +97,7 @@ func (d *Driver) loadFirewall(ctx context.Context, r rules) error {
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		return err
 	}
-	if out, err := d.opts.System.Command(ctx, "nft", "-f", path); err != nil {
+	if out, err := d.step(ctx, "nft", "-f", path); err != nil {
 		return fmt.Errorf("nft: %w %s", err, out)
 	}
 	return nil
@@ -105,14 +105,14 @@ func (d *Driver) loadFirewall(ctx context.Context, r rules) error {
 
 // removeFirewall deletes the jig's table, if there is one.
 func (d *Driver) removeFirewall(ctx context.Context) error {
-	out, err := d.opts.System.Command(ctx, "nft", "list", "tables", "inet")
+	out, err := d.step(ctx, "nft", "list", "tables", "inet")
 	if err != nil {
 		return fmt.Errorf("nft: %w %s", err, out)
 	}
 	if !strings.Contains(out+"\n", "table inet "+table+"\n") {
 		return nil
 	}
-	if out, err := d.opts.System.Command(ctx, "nft", "delete", "table", "inet", table); err != nil {
+	if out, err := d.step(ctx, "nft", "delete", "table", "inet", table); err != nil {
 		return fmt.Errorf("nft: %w %s", err, out)
 	}
 	return nil

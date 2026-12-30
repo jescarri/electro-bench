@@ -110,6 +110,8 @@ func (p *proxy) login(w http.ResponseWriter, r *http.Request) (client, runID str
 		name, valid, err := p.d.opts.Tokens.Check(token)
 		if err != nil {
 			p.log.Error("cannot read the tokens; refusing the proxy request", "error", err)
+			p.refuse(w, core.TokensUnreadable)
+			return "", "", false
 		}
 		if valid {
 			return name, user, true
@@ -147,34 +149,45 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer context.AfterFunc(runCtx, cancel)()
 	start := time.Now()
 	sw := &statusWriter{ResponseWriter: w}
+	ctx, _ = p.d.attempt(ctx)
 	p.reverse.ServeHTTP(sw, r.WithContext(ctx))
 	u := *r.URL
 	u.User = nil
 	p.d.event("proxy_request", map[string]any{"method": r.Method, "url": u.String(), "status": sw.status, "elapsed_ms": time.Since(start).Milliseconds()})
 }
 
-// refuse answers a request the jig will not pass on.
+// refuse answers a request the jig will not or, with a jig error, cannot pass on.
 func (p *proxy) refuse(w http.ResponseWriter, e *core.Error) {
 	w.Header().Set("Jig-Error", e.Code)
-	http.Error(w, e.Reason, http.StatusForbidden)
+	status := http.StatusForbidden
+	switch e.Class {
+	case core.ClassJig:
+		status = http.StatusServiceUnavailable
+	case core.ClassInput:
+		status = http.StatusBadRequest
+	}
+	http.Error(w, e.Reason, status)
 }
 
 // failed answers a request that could not reach the board.
 func (p *proxy) failed(w http.ResponseWriter, r *http.Request, err error) {
-	if e := refusal(err); e != nil {
-		p.refuse(w, e)
-		return
-	}
-	if r.Context().Err() != nil {
+	if r.Context().Err() != nil && refusal(err) == nil {
 		return // the browser went away, or the run ended
 	}
+	jig, reason := r.Context().Value(attemptKey{}).(*attempt).fault(err)
+	if jig != nil {
+		p.refuse(w, jig)
+		return
+	}
 	w.Header().Set("Jig-Error", "board_no_answer")
-	http.Error(w, "The device did not answer: "+describe(err), http.StatusBadGateway)
+	http.Error(w, "The device did not answer: "+reason, http.StatusBadGateway)
 }
 
 // tunnel passes a CONNECT through, as browsers do for WebSockets and HTTPS.
 func (p *proxy) tunnel(w http.ResponseWriter, r *http.Request, runCtx context.Context, client, runID string) {
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, _ := p.d.attempt(r.Context())
+	r = r.WithContext(ctx)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	board, err := p.d.dialChecked(ctx, r.Host, 10*time.Second)
 	cancel()
 	if err != nil {

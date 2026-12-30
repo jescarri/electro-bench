@@ -26,8 +26,11 @@ func Listen(ctx context.Context, address string, log *slog.Logger) (net.Listener
 	if net.ParseIP(host) != nil {
 		return net.Listen("tcp", address)
 	}
-	return listenOn(ctx, host, port, log, 2*time.Second, interfaceIPs)
+	return listenOn(ctx, host, port, log, Poll, Addresses)
 }
+
+// Poll is how often the jig looks whether an interface has another address.
+const Poll = 2 * time.Second
 
 var errNoAddress = errors.New("no address")
 
@@ -43,12 +46,13 @@ func listenOn(ctx context.Context, name, port string, log *slog.Logger, every ti
 		if len(ips) == 0 {
 			return nil, fmt.Errorf("%w: %s has no IPv4 address", errNoAddress, name)
 		}
-		if slices.ContainsFunc(ips, ip.Equal) {
+		next := Next(ips, ip)
+		if next.Equal(ip) {
 			return nil, nil
 		}
-		l, err := net.Listen("tcp", net.JoinHostPort(ips[0].String(), port))
+		l, err := net.Listen("tcp", net.JoinHostPort(next.String(), port))
 		if err == nil {
-			ip = ips[0]
+			ip = next
 		}
 		return l, err
 	}
@@ -147,7 +151,20 @@ func (m *moving) move(to net.Listener) {
 	m.l = to
 }
 
-func interfaceIPs(name string) ([]net.IP, error) {
+// Next is the address to use of those that an interface has: the one in use as long as it is there, or else the first.
+// Without addresses it is nil.
+func Next(ips []net.IP, now net.IP) net.IP {
+	switch {
+	case len(ips) == 0:
+		return nil
+	case slices.ContainsFunc(ips, now.Equal):
+		return now
+	}
+	return ips[0]
+}
+
+// Addresses lists an interface's IPv4 addresses.
+func Addresses(name string) ([]net.IP, error) {
 	i, err := net.InterfaceByName(name)
 	if err != nil {
 		return nil, err

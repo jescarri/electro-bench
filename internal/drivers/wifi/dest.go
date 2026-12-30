@@ -3,6 +3,7 @@ package wifi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"syscall"
@@ -98,14 +99,56 @@ func (d *Driver) dial(timeout time.Duration) func(ctx context.Context, network, 
 // dialChecked connects to host:port on the test WiFi. An address the dialer could not even try, such as IPv6, is
 // refused by the rule too.
 func (d *Driver) dialChecked(ctx context.Context, address string, timeout time.Duration) (net.Conn, error) {
-	if host, _, err := net.SplitHostPort(address); err == nil {
-		if ip, err := netip.ParseAddr(host); err == nil {
-			if e := d.Destination(ip); e != nil {
-				return nil, errRefused{e}
-			}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, errRefused{core.BadInput("%q is not a host and a port.", address)}
+	}
+	if port == "" {
+		return nil, errRefused{core.BadInput("%q has no port.", address)}
+	}
+	var bad *core.Error
+	if errors.As(checkPort(port), &bad) {
+		return nil, errRefused{bad}
+	}
+	deadline := time.Now().Add(timeout)
+	addrs := []netip.Addr{}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if e := d.Destination(ip); e != nil {
+			return nil, errRefused{e}
+		}
+		addrs = append(addrs, ip)
+	} else if addrs, err = d.lookup(ctx, host, timeout); err != nil {
+		return nil, errLookup{err}
+	}
+	var first error
+	for i, ip := range addrs { // each gets its share of the time
+		conn, err := d.opts.Connect(ctx, d.Dialer(time.Until(deadline)/time.Duration(len(addrs)-i)), net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		if first == nil {
+			first = errDial{err}
 		}
 	}
-	return d.Dialer(timeout).DialContext(ctx, "tcp4", address)
+	return nil, first
+}
+
+// lookup finds the addresses of a device's name. Whoever waits for the attempt sees that it is at this step.
+func (d *Driver) lookup(ctx context.Context, name string, limit time.Duration) ([]netip.Addr, error) {
+	a, _ := ctx.Value(attemptKey{}).(*attempt)
+	if a != nil {
+		a.looking.Store(true)
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	addrs, err := d.opts.Lookup(ctx, name)
+	if err == nil && len(addrs) == 0 {
+		err = fmt.Errorf("%s has no address", name)
+	}
+	if err == nil && a != nil { // a lookup that ran out of time was the last step
+		a.looking.Store(false)
+	}
+	return addrs, err
 }
 
 func mustAddr(s string) netip.Addr {

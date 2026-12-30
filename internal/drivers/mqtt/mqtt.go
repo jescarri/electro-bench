@@ -4,28 +4,22 @@ package mqtt
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net/netip"
-	"os"
+	"net"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	paho "github.com/eclipse/paho.mqtt.golang"
 
 	"github.com/jescarri/electro-bench/internal/core"
-	"github.com/jescarri/electro-bench/internal/proc"
+	"github.com/jescarri/electro-bench/internal/listen"
 )
 
 // internalUser is the jig's own client, which subscribes to everything to fill the timeline.
@@ -39,6 +33,11 @@ type Options struct {
 	AgentListen  string // the agent's side, such as eth0:1883; the host may be an interface name
 	InternalPort int    // on 127.0.0.1, for the jig's own client; default 18830
 	Log          *slog.Logger
+	// Internal is the address that the jig's own client connects to; default 127.0.0.1 with InternalPort.
+	Internal string
+	// Addresses lists the IPv4 addresses of the interface in AgentListen; default those of the Pi. Poll is how often to look.
+	Addresses func(name string) ([]net.IP, error)
+	Poll      time.Duration
 }
 
 // Driver implements core.Driver.
@@ -50,23 +49,16 @@ type Driver struct {
 	change sync.Mutex // held while the broker starts or stops; taken before mu
 
 	mu        sync.Mutex
-	broker    *broker
+	session   *session // also while its broker starts
 	lastError *core.Error
-	subs      map[int]chan message
+	trouble   string // why the broker could not be started again
+	subs      map[int]subscriber
 	nextSub   int
 }
 
-type broker struct {
-	child    *proc.Child
-	client   paho.Client
-	board    netip.AddrPort
-	agent    netip.AddrPort
-	users    [2]string // board, agent
-	unwatch  func()
-	stopping atomic.Bool
-
-	mu      sync.Mutex
-	clients map[string]clientInfo
+type subscriber struct {
+	messages chan message
+	end      chan *core.Error // why there will be no more
 }
 
 type clientInfo struct {
@@ -74,6 +66,8 @@ type clientInfo struct {
 	Address string    `json:"address"`
 	User    string    `json:"user,omitempty"`
 	Since   core.Time `json:"since"`
+
+	cut bool // ID is only the start of the client's ID
 }
 
 type message struct {
@@ -102,10 +96,19 @@ func New(opts Options) *Driver {
 	if opts.InternalPort == 0 {
 		opts.InternalPort = 18830
 	}
+	if opts.Internal == "" {
+		opts.Internal = fmt.Sprintf("127.0.0.1:%d", opts.InternalPort)
+	}
+	if opts.Addresses == nil {
+		opts.Addresses = listen.Addresses
+	}
+	if opts.Poll == 0 {
+		opts.Poll = listen.Poll
+	}
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	return &Driver{opts: opts, subs: map[int]chan message{}}
+	return &Driver{opts: opts, subs: map[int]subscriber{}}
 }
 
 // Name implements core.Driver.
@@ -122,41 +125,38 @@ func (d *Driver) event(typ string, data map[string]any) { d.core.Event("mqtt", t
 
 // Health implements core.Driver.
 func (d *Driver) Health(context.Context) core.Health {
-	d.mu.Lock()
-	detail := map[string]any{"running": d.broker != nil}
-	d.mu.Unlock()
+	now := d.state()
+	detail := map[string]any{"running": now.broker != nil}
+	reason := now.trouble
+	if now.starting() {
+		reason = "The broker is starting, such as again for a new address."
+	}
+	if now.broker != nil {
+		up := now.broker.connected()
+		detail["jig_client_connected"], detail["agent_reachable"] = up, !now.unreachable
+		if now.unreachable {
+			reason = "No MQTT client of an agent can reach the broker: " + d.opts.AgentListen + " has no address. The board's side works."
+		}
+		if !up {
+			reason = lostClient
+		}
+	}
 	if _, err := exec.LookPath(d.opts.Mosquitto); err != nil {
 		return core.Health{Reason: "mosquitto is missing on the Pi. Run the install again.", Detail: detail}
 	}
 	if _, ok := core.Capability[core.AccessPoint](d.core); !ok {
 		return core.Health{Reason: "No driver offers an access point, which the broker needs.", Detail: detail}
 	}
-	return core.Health{Usable: true, Detail: detail}
+	return core.Health{Usable: true, Reason: reason, Detail: detail}
 }
 
 // Safe implements core.Driver: the broker stops.
 func (d *Driver) Safe(context.Context) error {
+	d.interrupt()
 	d.change.Lock()
 	defer d.change.Unlock()
 	d.stop("safe_state")
 	return nil
-}
-
-// stop ends the broker, if it runs. Called with change held.
-func (d *Driver) stop(why string) bool {
-	d.mu.Lock()
-	b := d.broker
-	d.broker = nil
-	d.mu.Unlock()
-	if b == nil {
-		return false
-	}
-	b.stopping.Store(true)
-	b.unwatch()
-	b.client.Disconnect(100)
-	b.child.Stop()
-	d.event("stopped", map[string]any{"why": why})
-	return true
 }
 
 var user = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
@@ -202,125 +202,75 @@ func (d *Driver) start(ctx context.Context, _ *core.Call, in startIn) (startOut,
 	}
 	d.change.Lock()
 	defer d.change.Unlock()
-	addr, err := ap.AccessPoint()
+	addr, ended, err := ap.AccessPoint()
 	if err != nil {
 		return startOut{}, err
 	}
 	d.mu.Lock()
-	running := d.broker != nil
+	running := d.session != nil
 	d.mu.Unlock()
 	if running {
 		return startOut{}, core.Refuse("mqtt_running", false, "The broker runs already; stop it first with mqtt.stop.")
 	}
-	b, err := d.startBroker(ctx, addr, in)
+	s := d.newSession(in, addr, ended)
+	d.mu.Lock()
+	d.session = s
+	d.mu.Unlock()
+	var b *broker
+	agent, err := resolve(d.opts.AgentListen, d.opts.Addresses)
 	if err != nil {
+		err = fmt.Errorf("the agent's side %s: %w", d.opts.AgentListen, err)
+	} else {
+		b, err = d.startBroker(ctx, s, agent)
+	}
+	select {
+	case <-ended:
+		err = errNoAP
+	default:
+		if s.ctx.Err() != nil {
+			err = context.Cause(s.ctx)
+		}
+	}
+	if err != nil {
+		d.mu.Lock()
+		d.session = nil
+		d.mu.Unlock()
+		s.cancel(errStopped)
+		b.stop()
+		if ctx.Err() != nil {
+			return startOut{}, ctx.Err() // the core says why
+		}
 		return startOut{}, core.Fail("mqtt_failed", "The broker did not start: %v", err)
 	}
-	// Leaving access point mode stops the broker.
-	b.unwatch = ap.OnAccessPointEnd(func() {
-		d.change.Lock()
-		defer d.change.Unlock()
-		d.mu.Lock()
-		current := d.broker == b
-		d.mu.Unlock()
-		if current {
-			d.stop("access_point_ended")
-		}
-	})
 	d.mu.Lock()
-	d.broker, d.lastError = b, nil
+	s.broker, d.lastError, d.trouble = b, nil, ""
 	d.mu.Unlock()
-	go d.watch(b)
+	go d.watch(s)
 	out := startOut{Board: b.board.String(), Agent: b.agent.String(), BoardUser: in.BoardUser, AgentUser: in.AgentUser}
 	d.event("started", map[string]any{"board": out.Board, "agent": out.Agent, "board_user": in.BoardUser, "agent_user": in.AgentUser})
 	return out, nil
 }
 
-func (d *Driver) startBroker(ctx context.Context, apAddr netip.Addr, in startIn) (*broker, error) {
-	agent, err := resolve(d.opts.AgentListen)
-	if err != nil {
-		return nil, fmt.Errorf("the agent's side %s: %w", d.opts.AgentListen, err)
-	}
-	if err := os.MkdirAll(d.opts.Dir, 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(d.opts.Dir, 0o700); err != nil {
-		return nil, err
-	}
-	secret := make([]byte, 24)
-	if _, err := rand.Read(secret); err != nil {
-		return nil, err
-	}
-	internalPassword := hex.EncodeToString(secret)
-	internal := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(d.opts.InternalPort))
-	b := &broker{board: netip.AddrPortFrom(apAddr, uint16(d.opts.BoardPort)), agent: agent, users: [2]string{in.BoardUser, in.AgentUser},
-		clients: map[string]clientInfo{}}
-	listeners := []listener{{"board", b.board, ""}, {"agent", agent, ""}, {"internal", internal, ""}}
-	users := []struct{ user, password string }{{in.BoardUser, in.BoardPassword}, {in.AgentUser, in.AgentPassword}, {internalUser, internalPassword}}
-	for i := range listeners {
-		line, err := passwordLine(users[i].user, users[i].password)
-		if err != nil {
-			return nil, err
-		}
-		listeners[i].password = filepath.Join(d.opts.Dir, listeners[i].name+".passwd")
-		if err := os.WriteFile(listeners[i].password, []byte(line), 0o600); err != nil {
-			return nil, err
-		}
-	}
-	conf := filepath.Join(d.opts.Dir, "mosquitto.conf")
-	if err := os.WriteFile(conf, []byte(config(listeners, os.Geteuid() == 0)), 0o600); err != nil {
-		return nil, err
-	}
-	b.child = proc.Start(d.ctx, "mosquitto", d.opts.Mosquitto, []string{"-c", conf}, b.line(d), brokerRunning.MatchString)
-	if err := b.child.Wait(ctx, 10*time.Second); err != nil {
-		return nil, err
-	}
-	b.client = paho.NewClient(paho.NewClientOptions().AddBroker("tcp://" + internal.String()).SetClientID(internalUser).
-		SetUsername(internalUser).SetPassword(internalPassword).SetCleanSession(true).SetAutoReconnect(false).
-		SetConnectTimeout(5 * time.Second).SetOrderMatters(true))
-	if err := wait(b.client.Connect()); err != nil {
-		b.child.Stop()
-		return nil, fmt.Errorf("the jig's own client cannot connect: %w", err)
-	}
-	if err := wait(b.client.Subscribe("#", 1, func(_ paho.Client, m paho.Message) { d.received(m) })); err != nil {
-		b.client.Disconnect(100)
-		b.child.Stop()
-		return nil, fmt.Errorf("the jig's own client cannot subscribe: %w", err)
-	}
-	return b, nil
-}
-
-// wait waits for a paho token, five seconds at most.
-func wait(t paho.Token) error {
-	if !t.WaitTimeout(5 * time.Second) {
-		return errors.New("no answer from the broker within 5 s")
-	}
-	return t.Error()
-}
-
 // line puts clients connecting and disconnecting on the timeline, from mosquitto's log.
 func (b *broker) line(d *Driver) func(string) {
 	return func(l string) {
-		if m := clientConnected.FindStringSubmatch(l); m != nil {
-			if m[2] == internalUser {
+		if info, ok := connectedClient(l); ok {
+			if info.User == internalUser { // no other client can have this user
 				return
 			}
-			info := clientInfo{ID: m[2], Address: m[1], Since: d.core.Now()}
-			if u := clientUser.FindStringSubmatch(m[3]); u != nil {
-				info.User = u[1]
-			}
+			info.Since = d.core.Now()
 			b.mu.Lock()
 			b.clients[info.ID] = info
 			b.mu.Unlock()
 			d.event("client_connected", map[string]any{"client": info.ID, "address": info.Address, "user": info.User})
-		} else if m := clientDisconnected.FindStringSubmatch(l); m != nil {
-			if m[1] == internalUser {
-				return
-			}
-			b.mu.Lock()
-			delete(b.clients, m[1])
-			b.mu.Unlock()
-			d.event("client_disconnected", map[string]any{"client": m[1], "reason": m[2]})
+			return
+		}
+		b.mu.Lock()
+		id, reason, ok := disconnected(l, b.clients)
+		delete(b.clients, id)
+		b.mu.Unlock()
+		if ok {
+			d.event("client_disconnected", map[string]any{"client": id, "reason": reason})
 		}
 	}
 }
@@ -334,78 +284,104 @@ func (d *Driver) received(m paho.Message) {
 		msg.PayloadBase64 = base64.StdEncoding.EncodeToString(m.Payload())
 	}
 	data := map[string]any{"topic": msg.Topic, "qos": msg.QoS, "retained": msg.Retained}
+	// Secrets are hidden first: a cut or an encoding would leave a part that nobody recognises.
+	payload := core.Hide(m.Payload(), d.core.CurrentRun().Secrets())
 	const shown = 4096
-	switch {
-	case msg.Payload != "" && len(msg.Payload) > shown:
-		data["payload"], data["truncated"] = msg.Payload[:shown], len(msg.Payload)
-	case msg.Payload != "":
-		data["payload"] = msg.Payload
-	case len(msg.PayloadBase64) > shown:
-		data["payload_base64"], data["truncated"] = msg.PayloadBase64[:shown], len(m.Payload())
-	case msg.PayloadBase64 != "":
-		data["payload_base64"] = msg.PayloadBase64
+	if utf8.Valid(payload) {
+		if len(payload) > shown {
+			end := shown
+			for !utf8.RuneStart(payload[end]) {
+				end--
+			}
+			payload, data["truncated"] = payload[:end], len(m.Payload())
+		}
+		if len(payload) > 0 {
+			data["payload"] = string(payload)
+		}
+	} else {
+		if most := base64.StdEncoding.DecodedLen(shown); len(payload) > most {
+			payload, data["truncated"] = payload[:most], len(m.Payload())
+		}
+		data["payload_base64"] = base64.StdEncoding.EncodeToString(payload)
 	}
 	d.event("message", data)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, ch := range d.subs {
+	for _, sub := range d.subs {
 		select {
-		case ch <- msg:
+		case sub.messages <- msg:
 		default: // a subscriber that does not keep up misses messages; the timeline has them all
 		}
 	}
 }
 
-// watch notes a broker that ended by itself.
-func (d *Driver) watch(b *broker) {
-	<-b.child.Done()
-	if b.stopping.Load() {
-		return
-	}
-	d.change.Lock()
-	defer d.change.Unlock()
-	d.mu.Lock()
-	current := d.broker == b
-	d.mu.Unlock()
-	if !current || b.stopping.Load() {
-		return
-	}
-	e := core.Fail("mqtt_failed", "mosquitto ended by itself: %s", b.child.Why())
-	d.event("failed", map[string]any{"reason": e.Reason})
-	d.stop("failed")
-	d.mu.Lock()
-	d.lastError = e
-	d.mu.Unlock()
+// state is what the driver does at the moment. It takes only mu, so that status and health answer during a restart.
+type state struct {
+	session     *session
+	broker      *broker
+	unreachable bool
+	lastError   *core.Error
+	trouble     string
 }
 
-func (d *Driver) running() (*broker, error) {
+func (d *Driver) state() state {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.broker == nil {
-		return nil, core.Refuse("mqtt_stopped", false, "The broker does not run; start it with mqtt.start.")
+	s := state{session: d.session, lastError: d.lastError, trouble: d.trouble}
+	if d.session != nil {
+		s.broker, s.unreachable = d.session.broker, d.session.unreachable
 	}
-	return d.broker, nil
+	return s
+}
+
+// starting says whether there is a session whose broker does not run yet, or not again.
+func (s state) starting() bool { return s.session != nil && s.broker == nil }
+
+const lostClient = "The jig's own MQTT client has lost the broker, so the timeline misses messages; it connects again by itself."
+
+func (d *Driver) running() (*broker, error) {
+	now := d.state()
+	return now.broker, now.stopped()
+}
+
+// stopped is the error of what needs a broker, when there is none.
+func (s state) stopped() error {
+	switch {
+	case s.session == nil:
+		return core.Refuse("mqtt_stopped", false, "The broker does not run; start it with mqtt.start.")
+	case s.broker == nil:
+		return core.Fail("mqtt_restarting", "The broker is starting; try again in a moment.")
+	}
+	return nil
 }
 
 type statusOut struct {
 	Running   bool         `json:"running"`
+	Starting  bool         `json:"starting,omitempty" jsonschema:"true while the broker starts, such as again for a new Ethernet address; every client then has to connect again"`
 	Board     string       `json:"board,omitempty"`
 	Agent     string       `json:"agent,omitempty"`
 	BoardUser string       `json:"board_user,omitempty"`
 	AgentUser string       `json:"agent_user,omitempty"`
+	Connected *bool        `json:"jig_client_connected,omitempty" jsonschema:"false while the jig's own client has lost the broker, so that the timeline misses messages; it connects again by itself"`
+	Reachable *bool        `json:"agent_reachable,omitempty" jsonschema:"false while the Ethernet side has no address"`
 	Clients   []clientInfo `json:"clients,omitempty"`
 	LastError *core.Error  `json:"last_error,omitempty" jsonschema:"why the broker ended by itself, if it did"`
 }
 
 func (d *Driver) status(context.Context, *core.Call, struct{}) (statusOut, error) {
-	d.mu.Lock()
-	b, last := d.broker, d.lastError
-	d.mu.Unlock()
-	out := statusOut{LastError: last}
+	now := d.state()
+	b := now.broker
+	out := statusOut{LastError: now.lastError, Starting: now.starting()}
 	if b == nil {
 		return out, nil
 	}
-	out.Running, out.Board, out.Agent, out.BoardUser, out.AgentUser = true, b.board.String(), b.agent.String(), b.users[0], b.users[1]
+	in := now.session.in
+	out.Running, out.Board, out.BoardUser, out.AgentUser = true, b.board.String(), in.BoardUser, in.AgentUser
+	if b.agent.IsValid() {
+		out.Agent = b.agent.String()
+	}
+	up, reachable := b.connected(), !now.unreachable
+	out.Connected, out.Reachable = &up, &reachable
 	b.mu.Lock()
 	for _, c := range b.clients {
 		out.Clients = append(out.Clients, c)
@@ -420,6 +396,7 @@ type stopOut struct {
 }
 
 func (d *Driver) stopOp(context.Context, *core.Call, struct{}) (stopOut, error) {
+	d.interrupt()
 	d.change.Lock()
 	defer d.change.Unlock()
 	return stopOut{d.stop("requested")}, nil
@@ -437,7 +414,7 @@ type publishOut struct {
 	Bytes int `json:"bytes"`
 }
 
-func (d *Driver) publish(_ context.Context, _ *core.Call, in publishIn) (publishOut, error) {
+func (d *Driver) publish(ctx context.Context, _ *core.Call, in publishIn) (publishOut, error) {
 	if in.Topic == "" || strings.ContainsAny(in.Topic, "+#\x00") {
 		return publishOut{}, core.BadInput("topic must be a topic without wildcards.")
 	}
@@ -458,7 +435,16 @@ func (d *Driver) publish(_ context.Context, _ *core.Call, in publishIn) (publish
 	if err != nil {
 		return publishOut{}, err
 	}
-	if err := wait(b.client.Publish(in.Topic, byte(in.QoS), in.Retain, payload)); err != nil {
+	b.mu.Lock()
+	client := b.client
+	b.mu.Unlock()
+	if !client.IsConnectionOpen() {
+		return publishOut{}, core.Fail("mqtt_client_lost", "%s", lostClient)
+	}
+	if err := wait(ctx, client.Publish(in.Topic, byte(in.QoS), in.Retain, payload), 5*time.Second); err != nil {
+		if ctx.Err() != nil {
+			return publishOut{}, ctx.Err()
+		}
 		return publishOut{}, core.Fail("mqtt_failed", "The broker did not take the message: %v", err)
 	}
 	return publishOut{len(payload)}, nil
@@ -480,15 +466,22 @@ func (d *Driver) subscribe(ctx context.Context, _ *core.Call, in subscribeIn, em
 	if in.TimeoutMS < 1 || in.TimeoutMS > 3600000 || in.Count < 0 {
 		return core.BadInput("timeout_ms must be 1 to 3600000, and count not negative.")
 	}
-	if _, err := d.running(); err != nil {
-		return err
-	}
-	ch := make(chan message, 1000)
+	sub := subscriber{messages: make(chan message, 1000), end: make(chan *core.Error, 1)}
 	d.mu.Lock()
-	d.nextSub++
+	now := state{session: d.session}
+	if d.session != nil {
+		now.broker = d.session.broker
+	}
+	s, stopped := now.session, now.stopped() // from one look, so that a broker that is ready a moment later is no success
+	if stopped == nil {
+		d.nextSub++
+		d.subs[d.nextSub] = sub
+	}
 	id := d.nextSub
-	d.subs[id] = ch
 	d.mu.Unlock()
+	if stopped != nil {
+		return stopped
+	}
 	defer func() {
 		d.mu.Lock()
 		delete(d.subs, id)
@@ -496,20 +489,46 @@ func (d *Driver) subscribe(ctx context.Context, _ *core.Call, in subscribeIn, em
 	}()
 	timer := time.NewTimer(time.Duration(in.TimeoutMS) * time.Millisecond)
 	defer timer.Stop()
-	for n := 0; in.Count == 0 || n < in.Count; {
+	n := 0
+	pass := func(m message) error {
+		if !matches(in.Topic, m.Topic) {
+			return nil
+		}
+		n++
+		return emit(m)
+	}
+	// last delivers what has come, and then says why there will be no more.
+	last := func(e *core.Error) error {
+		for in.Count == 0 || n < in.Count {
+			select {
+			case m := <-sub.messages:
+				if err := pass(m); err != nil {
+					return err
+				}
+			default:
+				return e
+			}
+		}
+		return nil
+	}
+	for in.Count == 0 || n < in.Count {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-timer.C:
 			return nil
-		case m := <-ch:
-			if !matches(in.Topic, m.Topic) {
-				continue
-			}
-			if err := emit(m); err != nil {
+		case m := <-sub.messages:
+			if err := pass(m); err != nil {
 				return err
 			}
-			n++
+		case e := <-sub.end:
+			return last(e)
+		case <-s.ended: // also when the broker was stopped before; a later start is on this access point too
+			select {
+			case <-s.done: // it has stopped, so nothing more comes in
+			case <-time.After(5 * time.Second):
+			}
+			return last(core.Fail("mqtt_failed", "The access point ended, and the broker with it."))
 		}
 	}
 	return nil
@@ -522,6 +541,6 @@ func (d *Driver) Operations() []core.Operation {
 		core.Op("mqtt.stop", "Stop the broker, such as to test that the board reconnects.", d.stopOp, core.Hold),
 		core.Op("mqtt.status", "Report whether the broker runs, its addresses and the clients connected.", d.status),
 		core.Op("mqtt.publish", "Publish a message on the broker.", d.publish, core.Hold),
-		core.StreamOp("mqtt.subscribe", "Receive the messages on a topic filter as they arrive, until a count or a time limit.", d.subscribe),
+		core.StreamOp("mqtt.subscribe", "Receive the messages on a topic filter as they arrive, until a count or a time limit. It goes on through mqtt.stop and a restart, and ends with an error when the broker fails or the access point ends.", d.subscribe),
 	}
 }

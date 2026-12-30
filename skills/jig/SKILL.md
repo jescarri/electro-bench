@@ -35,7 +35,7 @@ One client holds the jig at a time. Anything that changes something needs the ho
 
 - Taking and releasing both put the jig in its **safe state**: WiFi, broker and Bluetooth off, GPIO lines idle. The board keeps running its firmware.
 - The hold expires after 10 minutes without an operation from you. Any operation renews it.
-- `jig hold status` says who holds it and until when. A refusal (exit 4, code `held`) names the holder: wait for release or expiry.
+- `jig hold status` says who holds it and until when. A refusal (exit 4, code `held`) names the holder: wait for release or expiry. While a run ends, it says `ending`: try again in a moment.
   Nobody can take the jig from its holder; only the person at the bench can, by restarting the service.
 - Two agents on one machine each need their own `JIG_STATE=/some/file`, or they share one run ID.
 
@@ -89,9 +89,13 @@ Each feature has its operations in `jig reference`. In short:
   port 8081, with the token as the proxy password. Devices on the test WiFi reach nothing but DHCP, DNS and the broker.
 - **MQTT** (`jig mqtt ...`): a broker on the access point, with separate credentials for the board and for you. `publish`, `subscribe`,
   and `stop`/`start` to test reconnection.
+  When the Pi gets another Ethernet address, the jig restarts the broker: every client has to connect again and retained messages are gone. The
+  timeline has `restarted` with the reason, so do not look for a fault in the firmware. After `jig_client_back`, messages from the gap may be missing there,
+  and retained ones appear a second time, marked `retained`: the board did not send them again.
 - **Bluetooth LE** (`jig ble ...`): be a device for the board from a JSON profile (`device-start --profile @profile.json`), or connect to
   the board as a client (`scan`, `connect`, `read`, `write`, `subscribe`, `wait`). `connect` tries
-  again by itself when a link drops, until its time limit; `attempts` says how many links it took. Not on an ESP8266: it has no Bluetooth.
+  again by itself when a link drops, until its time limit; `attempts` says how many it took, also in an error, whose
+  `phase` says how far the last one got: `scanning`, `connecting` or `reading the services`. Not on an ESP8266: it has no Bluetooth.
 - **GPIO** (`jig gpio ...`): press a button, simulate a digital sensor, read an output. `jig gpio status` lists the lines wired to this
   board by name; no other pin can be used, and an `input` is only read. States are `active` and `inactive`: which level that is stands in
   the status, so a button that is active low is still pressed with `active`.
@@ -110,6 +114,21 @@ Each feature has its operations in `jig reference`. In short:
   (`details.holder`, `details.use`) and the operation that frees it (`details.free`, such as `wifi.off`, `ble.device-stop` or
   `ble.disconnect`). Finish one, free the radio, then start the other. Test the board's WiFi and its Bluetooth in separate steps; firmware
   that needs both at once cannot be tested on this jig yet.
+
+## Passwords and other secrets
+
+Fields marked `secret` in the reference are replaced by `[secret]` on the timeline and in the service log, also where the board prints them
+later in the run. Flags are visible to other users of your machine in the process list, so give a secret as JSON on standard input, with
+`--input -`; other flags can stay. In a script, let a shell builtin such as `printf` or a here-document write it:
+
+    printf '{"ssid":"bench","password":"%s"}' "$WIFI_PASSWORD" | jig wifi ap-start --input -
+    printf '{"secret":"%s"}' "$WIFI_PASSWORD" | jig serial write --newline --input -
+    printf '{"secret_headers":{"X-Api-Key":"%s"}}' "$KEY" | jig wifi http --url http://192.168.4.1/api --input -
+
+(`printf` needs a value without `"` and `\`; otherwise build the JSON with `jq -n --arg`, from the environment and not from an argument.)
+
+Not hidden: secrets of fewer than 4 bytes (the answer has a `warnings` entry), secrets from an earlier run that the board prints again, secrets
+as hex or base64, from the board or from you, secrets in the address or body of `wifi http`, and everything in the raw serial log of the record.
 
 ## What happened, afterwards
 

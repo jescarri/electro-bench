@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"regexp"
 	"regexp/syntax"
 	"slices"
@@ -179,7 +180,7 @@ type followIn struct {
 }
 
 type waitIn struct {
-	Pattern   string `json:"pattern" jsonschema:"regular expression (Go syntax); ^ and $ match at line ends. End it with $ to get a whole line: without it, a match can end where the output so far ends"`
+	Pattern   string `json:"pattern" jig:"pattern" jsonschema:"regular expression (Go syntax); ^ and $ match at line ends. End it with $ to get a whole line: without it, a match can end where the output so far ends"`
 	From      *int64 `json:"from,omitempty" jsonschema:"position to start at, such as the one board.reset or serial.write returned; default the last reset or flash or else the start of the run"`
 	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"give up after this time, up to 600000; default 10000"`
 }
@@ -191,6 +192,23 @@ type waitOut struct {
 	Position int64    `json:"position" jsonschema:"where the match starts, or how far was searched"`
 	Next     int64    `json:"next" jsonschema:"position after the match: read or wait on from here"`
 	WaitedMS int64    `json:"waited_ms"`
+
+	parts []int64   // where the match and its groups are in the serial log, in pairs; -1 for a group that did not match
+	log   *recorder // the serial log, to see what is around the match
+}
+
+// OnTimeline implements core.TimelineForm: a match can be a part of a secret, which only the log around it shows.
+func (w waitOut) OnTimeline(secrets []string) any {
+	if !w.Matched {
+		return w
+	}
+	texts, ok := w.log.hidden(w.parts, secrets)
+	if !ok {
+		w.Match, w.Groups = core.Redacted, nil
+		return w
+	}
+	w.Match, w.Groups = texts[0], texts[1:]
+	return w
 }
 
 type writeIn struct {
@@ -358,7 +376,12 @@ const (
 func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, error) {
 	re, err := regexp.Compile("(?m)" + in.Pattern)
 	if err != nil {
-		return waitOut{}, core.BadInput("The pattern is not a regular expression: %v", err)
+		reason := err.Error()
+		var wrong *syntax.Error
+		if errors.As(err, &wrong) {
+			reason = string(wrong.Code) // the whole error repeats the pattern, which may be a part of a secret
+		}
+		return waitOut{}, core.BadInput("The pattern is not a regular expression: %s", reason)
 	}
 	limit := time.Duration(in.TimeoutMS) * time.Millisecond
 	switch {
@@ -400,7 +423,14 @@ func (d *Driver) wait(ctx context.Context, _ *core.Call, in waitIn) (waitOut, er
 		timeUp := last >= 0 && start+int64(len(window)) >= last // what came in time is searched to its end
 		if m := find(re, window, lineEnds && !timeUp && !settled); m != nil {
 			out := waitOut{Matched: true, Match: string(window[m[0]:m[1]]), Position: start + int64(m[0]),
-				Next: start + int64(m[1]), WaitedMS: time.Since(began).Milliseconds()}
+				Next: start + int64(m[1]), WaitedMS: time.Since(began).Milliseconds(), log: d.log}
+			for _, i := range m {
+				at := int64(-1)
+				if i >= 0 {
+					at = start + int64(i)
+				}
+				out.parts = append(out.parts, at)
+			}
 			for i := 2; i < len(m); i += 2 {
 				group := ""
 				if m[i] >= 0 {

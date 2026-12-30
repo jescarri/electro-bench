@@ -25,11 +25,20 @@ type Child struct {
 // Start starts a program like Run, and returns at once. line sees every line it prints, from the goroutine that
 // reads them; ready says whether a line means the program is ready. It ends when ctx ends or Stop is called.
 func Start(ctx context.Context, name, program string, args []string, line func(string), ready func(string) bool) *Child {
+	return start(ctx, name, program, args, line, ready, strings.TrimSpace)
+}
+
+// StartExact is Start for a program whose lines matter to the last space.
+func StartExact(ctx context.Context, name, program string, args []string, line func(string), ready func(string) bool) *Child {
+	return start(ctx, name, program, args, line, ready, func(text string) string { return text })
+}
+
+func start(ctx context.Context, name, program string, args []string, line func(string), ready func(string) bool, clean func(string) string) *Child {
 	ctx, cancel := context.WithCancel(ctx)
 	c := &Child{Name: name, cancel: cancel, done: make(chan struct{}), ready: make(chan struct{})}
 	go func() {
 		defer close(c.done)
-		c.err = Run(ctx, program, args, func(text string) {
+		c.err = run(ctx, program, args, func(text string) {
 			c.mu.Lock()
 			if c.tail = append(c.tail, text); len(c.tail) > 6 {
 				c.tail = c.tail[1:]
@@ -41,7 +50,7 @@ func Start(ctx context.Context, name, program string, args []string, line func(s
 			if line != nil {
 				line(text)
 			}
-		})
+		}, clean)
 		if c.err == nil {
 			c.err = errors.New("ended")
 		}

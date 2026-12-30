@@ -25,6 +25,8 @@ Every answer is an observation or a jig error, never both:
     {"ok": true,  "observed": {...}, "at": "<time>", "run": "<id>"}
     {"ok": false, "error": {"code": "...", "reason": "...", "retryable": false}}
 
+Either may also have ` + "`warnings`" + `, a list of texts about the request, such as a secret that is too short to be hidden everywhere.
+
 A jig error says why the jig could not act. It never describes the firmware: what the board did is always an observation.
 HTTP statuses and CLI exit codes:
 
@@ -38,6 +40,16 @@ HTTP statuses and CLI exit codes:
 
 **Needs the hold**: only the client holding the jig may use the operation (` + "`jig hold take`" + `; the CLI sends the run ID for you).
 **Job**: the operation returns a job at once; ` + "`jig job wait`" + ` gives its result. **Stream**: one JSON object per line until it ends.
+
+**Secrets**: the value of a field marked ` + "`secret`" + ` is replaced by ` + "`[secret]`" + ` in the service log and on the run's timeline, also where it turns
+up later in that run. So are the headers Authorization, Proxy-Authorization, Cookie and Set-Cookie of ` + "`wifi.http`" + `, in requests and responses.
+Give secrets with ` + "`--input -`" + `, as JSON on standard input: other users of your machine can see the flags of a command. These are **not hidden**:
+
+- a secret of fewer than 4 bytes, outside its own field: the answer has a warning;
+- a secret of an earlier run that the board prints again, such as a password it has stored: the jig keeps no secrets after a run;
+- a secret in another form, such as hex or base64, whether the board prints it or you give it;
+- a secret in the address or the body of a ` + "`wifi.http`" + ` request, unless it was also given as a secret in the run;
+- anything in the raw serial log of the run's record, which has what the board printed, unchanged.
 
 Two routes are not operations: ` + "`PUT /v1/bundles`" + ` uploads a bundle (` + "`jig bundle upload`" + `), and ` + "`GET /v1/runs/<id>/record`" + `
 downloads a run's record (` + "`jig run record`" + `).

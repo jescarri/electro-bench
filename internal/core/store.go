@@ -26,7 +26,7 @@ type RunInfo struct {
 	Holder    string   `json:"holder"`
 	Started   Time     `json:"started"`
 	Ended     *Time    `json:"ended,omitempty"`
-	EndReason string   `json:"end_reason,omitempty" jsonschema:"released, expired, service_stopped or service_crashed"`
+	EndReason string   `json:"end_reason,omitempty" jsonschema:"released, expired, client_gone (the client left while its run started), service_stopped or service_crashed"`
 	Bundles   []string `json:"bundles" jsonschema:"IDs of the bundles uploaded or flashed"`
 	Version   string   `json:"jig_version"`
 }

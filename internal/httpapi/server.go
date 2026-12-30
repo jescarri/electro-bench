@@ -83,7 +83,9 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if name, ok, err = s.Tokens.Check(token); err != nil {
 			s.Log.Error("cannot read the tokens; refusing everyone", "error", err)
-			ok = false
+			w.Header().Set("Connection", "close")
+			reply(w, core.Failed(core.TokensUnreadable))
+			return
 		}
 	}
 	if !ok {
