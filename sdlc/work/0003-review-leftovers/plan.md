@@ -259,3 +259,7 @@ Agreed with jescarri on 2026-12-29:
   otherwise imitate the end of a line.
 - F: `received` closes a channel when BlueZ leaves the bus, instead of counting. It also ends the attempt at once, where a count would only show after the time limit.
 - F: the check for the end of the run is after the rest of a dropped link, not at the top of the loop, so that the attempt is not counted.
+- E, from the reviews: a new address that goes again during the restart no longer ends the session: the broker comes back for the board only (R18). `mqtt.status` has `starting`.
+- A, from the reviews: `net-rollback.sh` has `extend`, and `confirm` fails when the change was undone already.
+- D, from the reviews: a redirect to another device does not carry `secret_headers`.
+- `internal/jigtest/jigtest.go` did not have to change: the tests have their own helpers.

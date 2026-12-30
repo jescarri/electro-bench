@@ -922,6 +922,7 @@ Observed:
 | `last_error.reason` | string |  |  |
 | `last_error.retryable` | boolean |  |  |
 | `running` | boolean |  |  |
+| `starting` | boolean |  | true while the broker starts, such as again for a new Ethernet address; every client then has to connect again |
 
 ### mqtt.stop
 
@@ -1194,10 +1195,10 @@ Input:
 | --- | --- | --- | --- |
 | `body` | string |  | text to send |
 | `body_base64` | string |  | bytes to send, instead of body |
-| `headers` | object |  |  |
+| `headers` | object |  | headers to send. A login or a key belongs in secret_headers |
 | `method` | string |  | default GET |
 | `no_redirect` | boolean |  | return a redirect instead of following it; followed redirects are checked like the first address |
-| `secret_headers` | object | secret | more headers, whose values are treated as secrets |
+| `secret_headers` | object | secret | more headers, whose values are treated as secrets. A redirect to another device does not take them along |
 | `timeout_ms` | integer |  | up to 60000; default 10000 |
 | `url` | string | required | http:// or https:// address of a device on the test WiFi, such as http://192.168.4.1/ |
 

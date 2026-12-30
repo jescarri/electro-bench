@@ -90,7 +90,8 @@ Each feature has its operations in `jig reference`. In short:
 - **MQTT** (`jig mqtt ...`): a broker on the access point, with separate credentials for the board and for you. `publish`, `subscribe`,
   and `stop`/`start` to test reconnection.
   When the Pi gets another Ethernet address, the jig restarts the broker: every client has to connect again and retained messages are gone. The
-  timeline has `restarted` with the reason, so do not look for a fault in the firmware. After `jig_client_back`, messages from the gap may be missing there.
+  timeline has `restarted` with the reason, so do not look for a fault in the firmware. After `jig_client_back`, messages from the gap may be missing there,
+  and retained ones appear a second time, marked `retained`: the board did not send them again.
 - **Bluetooth LE** (`jig ble ...`): be a device for the board from a JSON profile (`device-start --profile @profile.json`), or connect to
   the board as a client (`scan`, `connect`, `read`, `write`, `subscribe`, `wait`). `connect` tries
   again by itself when a link drops, until its time limit; `attempts` says how many it took, also in an error, whose
