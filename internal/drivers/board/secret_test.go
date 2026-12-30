@@ -286,3 +286,27 @@ func TestASerialWaitForASecretThatIsStillBeingPrinted(t *testing.T) {
 		t.Errorf("part of the secret is on the timeline: %s", text)
 	}
 }
+
+func TestASerialWaitForTheRestOfAnEndedRunsSecretHidesIt(t *testing.T) {
+	// In the middle of it, right after it, and long after it.
+	for _, printed := range []string{eight[3:6], eight[3:], eight[3:] + " ok\r\nmore\r\n"} {
+		_, mini, jig := startWithBoard(t)
+		j := jig.Take()
+		give(j, eight)
+		mini.say(t, jig, "pw "+eight[:3])
+		j.Observe("hold.release", "", nil)
+		next := jig.Take()
+		mini.say(t, jig, printed)
+		var w waited
+		next.Observe("serial.wait", `{"pattern":"-Z(k)","from":0,"timeout_ms":1000}`, &w)
+		if !w.Matched || !strings.HasSuffix(w.Match, "Zk") {
+			t.Fatalf("the caller got %+v", w)
+		}
+		next.Observe("hold.release", "", nil)
+		for _, l := range strings.Split(saved(jig, next.Run), "\n") {
+			if !strings.Contains(l, `"pattern"`) && strings.Contains(l, "Zk") {
+				t.Errorf("the rest of the secret is on the timeline: %s", l)
+			}
+		}
+	}
+}
