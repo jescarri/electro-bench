@@ -51,12 +51,76 @@ func config(listeners []listener, root bool) string {
 	return b.String()
 }
 
+// The lines of mosquitto's log about clients. An ID may hold anything, such as the text of another line, so what stands
+// behind it is matched up to the end of the line.
 var (
-	clientConnected    = regexp.MustCompile(`^New client connected from (\S+) as (\S+) \((.*)\)\.?$`)
-	clientUser         = regexp.MustCompile(`u'([^']*)'`)
-	clientDisconnected = regexp.MustCompile(`^Client (\S+) (closed its connection|disconnected.*|has exceeded timeout.*?)\.?$`)
-	brokerRunning      = regexp.MustCompile(`mosquitto version \S+ running`)
+	clientConnected = regexp.MustCompile(`^New client connected from (\S+) as (.*) \(p\d+, c\d+, k\d+(?:, u'(.*)')?\)\.$`)
+	// Not "already connected, closing old connection", which is part of a new connection, and not "disconnected, not
+	// authorised", which is about a client that was refused and not about the connected one with the same ID.
+	disconnectReason = regexp.MustCompile(`^ (closed its connection|disconnected|disconnected: (.*)|disconnected due to malformed packet|` +
+		`disconnected due to protocol error|disconnected due to out of memory|disconnected due to oversize packet|disconnected due to oversize payload|` +
+		`disconnected due to using not allowed feature \(.*\)|been disconnected by administrative action|has exceeded timeout, disconnecting)\.$`)
+	cutConnected  = regexp.MustCompile(`^New client connected from (\S+) as (.*)$`)
+	notGone       = regexp.MustCompile(` (already connected, closing old connection|disconnected, not authorised)\.$`)
+	badSocket     = regexp.MustCompile(`^: (.*)$`)
+	otherReason   = regexp.MustCompile(` (disconnected\b|closed its connection|has exceeded timeout)`) // not in the text of an error
+	brokerRunning = regexp.MustCompile(`mosquitto version \S+ running`)
 )
+
+// logLine is the longest line that mosquitto writes. What it cuts off a longer one can only come from a long ID, and the
+// rest may look like any other line.
+const logLine = 999
+
+// connectedClient reads a line about a new client.
+func connectedClient(line string) (clientInfo, bool) {
+	if len(line) >= logLine {
+		m := cutConnected.FindStringSubmatch(line)
+		if m == nil {
+			return clientInfo{}, false
+		}
+		return clientInfo{ID: strings.ToValidUTF8(m[2], ""), Address: m[1], cut: true}, true
+	}
+	m := clientConnected.FindStringSubmatch(line)
+	if m == nil {
+		return clientInfo{}, false
+	}
+	return clientInfo{ID: m[2], Address: m[1], User: m[3]}, true
+}
+
+// disconnected finds out which of the connected clients a line reports as disconnected. When more than one ID fits, it is
+// the longest: the rest of the line is then mosquitto's own text. A client that is not connected may have the start of its
+// ID in common with one that is; the end of its line then has a second reason in it. Clients whose IDs were cut are told
+// apart only by what is left of them.
+func disconnected(line string, clients map[string]clientInfo) (id, reason string, ok bool) {
+	for _, form := range []struct {
+		start  string
+		reason *regexp.Regexp
+	}{{"Client ", disconnectReason}, {"Bad socket read/write on client ", badSocket}} {
+		rest, found := strings.CutPrefix(line, form.start)
+		if !found {
+			continue
+		}
+		for c, info := range clients {
+			end, found := strings.CutPrefix(rest, c)
+			if !found || (ok && len(c) <= len(id)) {
+				continue
+			}
+			if info.cut {
+				if !notGone.MatchString(end) {
+					id, reason, ok = c, "disconnected", true
+				}
+				continue
+			}
+			if len(line) >= logLine {
+				continue
+			}
+			if m := form.reason.FindStringSubmatch(end); m != nil && !otherReason.MatchString(m[len(m)-1]) {
+				id, reason, ok = c, strings.Trim(end, ".: "), true
+			}
+		}
+	}
+	return id, reason, ok
+}
 
 // resolve turns an address such as eth0:1883 into the interface's IPv4 address and the port.
 func resolve(address string, addresses func(string) ([]net.IP, error)) (netip.AddrPort, error) {
