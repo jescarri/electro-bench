@@ -36,16 +36,16 @@ starting the next one. After a `/clear`, continue on the same branch with the fi
 
 **C. Secrets**
 
-- [ ] No part of a secret of 4 bytes or more is on the timeline when its line is split at any position by a pause, a run's start or end, a board change or the length limit; when secrets overlap
+- [x] No part of a secret of 4 bytes or more is on the timeline when its line is split at any position by a pause, a run's start or end, a board change or the length limit; when secrets overlap
       or contain each other; and when a secret contains a line end. Text without a secret is unchanged (R1).
-- [ ] The rest of a secret that was being printed when a run ended is not on the next run's timeline (R2).
-- [ ] A `serial.wait` that matches part of a secret shows that part as `[secret]` on the timeline, and in full in its answer (R1).
-- [ ] An MQTT payload has its secrets hidden before it is cut or encoded, and text is cut between characters (R3).
-- [ ] A secret of 1 to 3 bytes works, and `warnings` names its field. An empty one gives no warning (R4).
-- [ ] `wifi.http` sends `secret_headers` and hides their values. A name given twice, in any case, is invalid input (R5).
-- [ ] The four known headers are hidden on the timeline and in the service log, in requests and responses, and the credential also without its scheme. The caller gets the full response (R6).
-- [ ] The CLI's help marks every secret flag and names `--input -`. The skill says the same and uses it in its examples (R7).
-- [ ] The documents state which secrets are not hidden.
+- [x] The rest of a secret that was being printed when a run ended is not on the next run's timeline (R2).
+- [x] A `serial.wait` that matches part of a secret shows that part as `[secret]` on the timeline, and in full in its answer (R1).
+- [x] An MQTT payload has its secrets hidden before it is cut or encoded, and text is cut between characters (R3).
+- [x] A secret of 1 to 3 bytes works, and `warnings` names its field. An empty one gives no warning (R4).
+- [x] `wifi.http` sends `secret_headers` and hides their values. A name given twice, in any case, is invalid input (R5).
+- [x] The four known headers are hidden on the timeline and in the service log, in requests and responses, and the credential also without its scheme. The caller gets the full response (R6).
+- [x] The CLI's help marks every secret flag and names `--input -`. The skill says the same and uses it in its examples (R7).
+- [x] The documents state which secrets are not hidden.
 
 **D. WiFi**
 

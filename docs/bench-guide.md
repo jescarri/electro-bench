@@ -96,8 +96,10 @@ keeps running. The run's record is kept: `jig run list`, then `jig run record <r
 ## What an agent did
 
 Every run is saved with its timeline, the serial log and the bundles it flashed: `jig run list`, `jig run record <run> -o run.tar.gz`.
-Old runs and bundles are deleted, oldest first, above 5 GB. Passwords and tokens are never in a record or in the service's log
-(`journalctl -u jigd`).
+Old runs and bundles are deleted, oldest first, above 5 GB. Tokens are never in a record or in the service's log
+(`journalctl -u jigd`). Passwords and other secrets that an agent gave the jig are hidden in the log and on the timeline, with some limits, such as
+very short ones and those a board prints again in a later run: see "Secrets" in [reference.md](reference.md). The serial log in a record is what the
+board printed, unchanged: look through it before you share a record.
 
 ## Hardware tests
 

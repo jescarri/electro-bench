@@ -111,6 +111,21 @@ Each feature has its operations in `jig reference`. In short:
   `ble.disconnect`). Finish one, free the radio, then start the other. Test the board's WiFi and its Bluetooth in separate steps; firmware
   that needs both at once cannot be tested on this jig yet.
 
+## Passwords and other secrets
+
+Fields marked `secret` in the reference are replaced by `[secret]` on the timeline and in the service log, also where the board prints them
+later in the run. Flags are visible to other users of your machine in the process list, so give a secret as JSON on standard input, with
+`--input -`; other flags can stay. In a script, let a shell builtin such as `printf` or a here-document write it:
+
+    printf '{"ssid":"bench","password":"%s"}' "$WIFI_PASSWORD" | jig wifi ap-start --input -
+    printf '{"secret":"%s"}' "$WIFI_PASSWORD" | jig serial write --newline --input -
+    printf '{"secret_headers":{"X-Api-Key":"%s"}}' "$KEY" | jig wifi http --url http://192.168.4.1/api --input -
+
+(`printf` needs a value without `"` and `\`; otherwise build the JSON with `jq -n --arg`, from the environment and not from an argument.)
+
+Not hidden: secrets of fewer than 4 bytes (the answer has a `warnings` entry), secrets from an earlier run that the board prints again, secrets
+the board prints as hex or base64, secrets in the address or body of `wifi http`, and everything in the raw serial log of the record.
+
 ## What happened, afterwards
 
 Every operation and observation of your run is on its timeline: `jig run timeline`, or live with `jig run follow`. After `hold release`,

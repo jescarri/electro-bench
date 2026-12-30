@@ -246,3 +246,6 @@ Agreed with jescarri on 2026-12-29:
 - A5: an install that is repeated within 90 seconds of a failed one confirms the network change that is still counting down. Without that, the Pi would undo it after a
   successful install.
 - B2, B3: a chunk of serial output takes its run along when it arrives, instead of a look-up by time later. The result is the same, and it does not depend on the clock.
+- C2: the recorder keeps at least the last 4 KB as context, not only the longest secret − 1, so that a secret given while the board already prints it is seen too. It also remembers
+  where it hid the rest of an ended run's secret, because a `serial.wait` can match there after that run's secrets are forgotten.
+- C2: `test/browser/check.sh` gives its password on standard input too, as the skill now says.
