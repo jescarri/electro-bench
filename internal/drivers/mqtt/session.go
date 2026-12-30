@@ -203,7 +203,7 @@ func (d *Driver) followAddress(s *session, b *broker) bool {
 	}
 	var why string
 	var fresh *broker
-	for {
+	for again := true; ; {
 		why = fmt.Sprintf("%s has a new address, %s instead of %s", host, next, was)
 		if next == nil {
 			why = fmt.Sprintf("%s got a new address and lost it again, so it has no address now; the broker runs for the board only", host)
@@ -214,9 +214,13 @@ func (d *Driver) followAddress(s *session, b *broker) bool {
 		// The address may have gone meanwhile. The board gets its broker back all the same.
 		now := look(next)
 		if now.Equal(next) {
-			break
+			if !again {
+				break
+			}
+			again = false // it may have been away for a moment only
+			continue
 		}
-		next = now
+		next, again = now, true
 	}
 	d.mu.Lock()
 	s.broker, s.unreachable = fresh, next == nil // the broker also when it failed, so that stop finds none
