@@ -56,15 +56,15 @@ starting the next one. After a `/clear`, continue on the same branch with the fi
 
 **E. MQTT**
 
-- [ ] When the access point ends while the broker starts, also when a new one starts at once, `mqtt.start` fails and no broker runs (R12).
-- [ ] The jig's client reconnects and subscribes again; the timeline has the loss, the return and the time between. A deliberate stop and a dead broker give neither event (R13).
-- [ ] While it is not connected, status and health say so and `mqtt.publish` fails with a jig error (R14).
-- [ ] `mqtt.subscribe` delivers what it has and ends with a jig error when the broker dies or the access point ends. It survives `mqtt.stop` and a restart (R15).
-- [ ] Clients with spaces or log text in their ID are shown correctly, and no client can make another one, or the jig's own, appear to disconnect (R16).
-- [ ] A new `eth0` address restarts the broker within 10 s with the same users, and the timeline has the reason, the address and the loss of retained messages. A failed restart is on the
+- [x] When the access point ends while the broker starts, also when a new one starts at once, `mqtt.start` fails and no broker runs (R12).
+- [x] The jig's client reconnects and subscribes again; the timeline has the loss, the return and the time between. A deliberate stop and a dead broker give neither event (R13).
+- [x] While it is not connected, status and health say so and `mqtt.publish` fails with a jig error (R14).
+- [x] `mqtt.subscribe` delivers what it has and ends with a jig error when the broker dies or the access point ends. It survives `mqtt.stop` and a restart (R15).
+- [x] Clients with spaces or log text in their ID are shown correctly, and no client can make another one, or the jig's own, appear to disconnect (R16).
+- [x] A new `eth0` address restarts the broker within 10 s with the same users, and the timeline has the reason, the address and the loss of retained messages. A failed restart is on the
       timeline and in status and health (R17).
-- [ ] Without an `eth0` address the broker keeps running, and status and health say that the agent's side is unreachable (R18).
-- [ ] The safe state is reached in time when the run ends during a broker restart (plan, Risks).
+- [x] Without an `eth0` address the broker keeps running, and status and health say that the agent's side is unreachable (R18).
+- [x] The safe state is reached in time when the run ends during a broker restart (plan, Risks).
 
 **F. Bluetooth LE**
 

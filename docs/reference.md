@@ -906,6 +906,7 @@ Observed:
 | Field | Type | | Description |
 | --- | --- | --- | --- |
 | `agent` | string |  |  |
+| `agent_reachable` | boolean |  | false while the Ethernet side has no address |
 | `agent_user` | string |  |  |
 | `board` | string |  |  |
 | `board_user` | string |  |  |
@@ -914,6 +915,7 @@ Observed:
 | `clients[].id` | string |  |  |
 | `clients[].since` | time |  |  |
 | `clients[].user` | string |  |  |
+| `jig_client_connected` | boolean |  | false while the jig's own client has lost the broker, so that the timeline misses messages; it connects again by itself |
 | `last_error` | object |  | why the broker ended by itself, if it did |
 | `last_error.code` | string |  |  |
 | `last_error.details` | object |  |  |
@@ -937,7 +939,7 @@ Observed:
 
 ### mqtt.subscribe
 
-Receive the messages on a topic filter as they arrive, until a count or a time limit.
+Receive the messages on a topic filter as they arrive, until a count or a time limit. It goes on through mqtt.stop and a restart, and ends with an error when the broker fails or the access point ends.
 
 `jig mqtt subscribe` · `POST /v1/ops/mqtt.subscribe` · Stream.
 

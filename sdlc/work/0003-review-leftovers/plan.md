@@ -252,3 +252,8 @@ Agreed with jescarri on 2026-12-29:
 - D2: a failed undo is on the timeline too: the `internet` event has `unknown` when the jig cannot tell what is open.
 - D3: `ETIMEDOUT` from the kernel counts as "no answer in time". Two hooks are added for the tests, `Options.Lookup` and `Options.Connect`, because no test can make the kernel give most of the
   jig's errors.
+- E2, E4: `mqtt.subscribe` waits for the end of the access point on which the broker ran when it began, also after an `mqtt.stop`. While the broker restarts, `mqtt.publish` and a new
+  `mqtt.subscribe` get the jig error `mqtt_restarting`.
+- E5: mosquitto cuts each line of its log at 999 bytes, so a line of 64 KB cannot come, and the limit in `proc.go` stays. A client whose ID is longer than about 950 bytes is shown with the start of
+  its ID and without its user; two such clients with the same start cannot be told apart. The broker's lines are read with their spaces (`proc.StartExact`), because a padded ID could
+  otherwise imitate the end of a line.
